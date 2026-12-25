@@ -1,6 +1,7 @@
 import type { PlaylistStub, ReleaseInfo, VideoStub } from './models';
 import { ChannelId } from './channels';
 import { APP_VERSION, UPDATE_REPO } from './models';
+import { nativeBridge } from '../utils/nativeBridge';
 
 export function fmtTime(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -67,6 +68,10 @@ export async function fetchVideos(playlistUrl: string): Promise<VideoStub[]> {
 }
 
 export async function probeCaption(id: string): Promise<boolean | null> {
+  if (nativeBridge.hasCaptionFetcher()) {
+    return nativeBridge.probeCaption(id);
+  }
+  if (isNativeApp()) return null;
   try {
     const data = await fetchJson<{ hasBengali: boolean | null }>(
       `/api/caption-probe?id=${encodeURIComponent(id)}`,
@@ -80,10 +85,17 @@ export async function probeCaption(id: string): Promise<boolean | null> {
 export async function fetchCaptions(
   id: string,
 ): Promise<{ vtt: string; lang: string | null; hasBengali: boolean; source: string }> {
+  if (nativeBridge.hasCaptionFetcher()) {
+    return nativeBridge.fetchCaptions(id);
+  }
+  if (isNativeApp()) {
+    return { vtt: '', lang: null, hasBengali: false, source: 'none' };
+  }
   return fetchJson(`/api/captions?id=${encodeURIComponent(id)}`);
 }
 
 export async function fetchBundledIds(): Promise<string[]> {
+  if (isNativeApp()) return [];
   try {
     const data = await fetchJson<{ ids: string[] }>('/api/bundled-captions');
     return data.ids;
@@ -93,6 +105,7 @@ export async function fetchBundledIds(): Promise<string[]> {
 }
 
 export async function fetchBundledVtt(id: string): Promise<string | null> {
+  if (isNativeApp()) return null;
   try {
     const res = await fetch(`/api/bundled-captions/${encodeURIComponent(id)}`);
     if (!res.ok) return null;

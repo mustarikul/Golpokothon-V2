@@ -199,7 +199,13 @@ export const MorphArtworkFrame: React.FC<{
   );
 };
 
-/** Material 3 Expressive Wavy Linear Progress Indicator. */
+/**
+ * Material 3 Expressive Wavy Linear Progress Indicator.
+ * Uses a constant physical pixel wavelength measured via ResizeObserver so waves look
+ * identical and un-stretched across all videos, durations, and progress percentages.
+ */
+const WAVE_LENGTH_PX = 28;
+
 export const WavyLinearProgress: React.FC<{
   fraction: number;
   active?: boolean;
@@ -215,8 +221,27 @@ export const WavyLinearProgress: React.FC<{
   trackColor = 'var(--md-surface-container-highest)',
   className = '',
 }) => {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const [widthPx, setWidthPx] = useState(280);
   const pct = Math.max(0, Math.min(100, (Number.isNaN(fraction) ? 0 : fraction) * 100));
   const [phase, setPhase] = useState(0);
+
+  useEffect(() => {
+    const el = outerRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setWidthPx(w);
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -225,48 +250,53 @@ export const WavyLinearProgress: React.FC<{
     let raf = 0;
     const start = performance.now();
     const tick = (now: number) => {
-      setPhase(((now - start) / 680) * Math.PI * 2);
+      setPhase(((now - start) / 760) * Math.PI * 2);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [active]);
 
-  // Build crisp animated sine path across 240 units
-  const amp = active ? height * 0.28 : 0;
+  const strokeWidth = Math.max(3, height * 0.34);
+  const amp = active ? Math.min(3.5, Math.max(1.5, (height - strokeWidth) * 0.45)) : 0;
   const midY = height / 2;
+  const step = 3;
   let d = '';
-  for (let x = 0; x <= 240; x += 6) {
-    const y = midY + Math.sin((x / 240) * Math.PI * 12 - phase) * amp;
-    d += x === 0 ? `M ${x} ${y.toFixed(2)}` : ` L ${x} ${y.toFixed(2)}`;
+  for (let x = 0; x <= widthPx + step; x += step) {
+    const px = Math.min(x, widthPx);
+    const y = midY + Math.sin((px / WAVE_LENGTH_PX) * Math.PI * 2 - phase) * amp;
+    d += x === 0 ? `M ${px.toFixed(1)} ${y.toFixed(2)}` : ` L ${px.toFixed(1)} ${y.toFixed(2)}`;
   }
 
   return (
     <div
+      ref={outerRef}
       className={`relative w-full overflow-hidden flex items-center ${className}`}
       style={{ height }}
       aria-hidden="true"
     >
       <div
         className="w-full rounded-full"
-        style={{ height: Math.max(3, height * 0.34), backgroundColor: trackColor }}
+        style={{ height: strokeWidth, backgroundColor: trackColor }}
       />
       {pct > 0 && (
         <div
-          className="absolute inset-y-0 left-0 overflow-hidden flex items-center"
+          className="absolute inset-y-0 left-0 overflow-hidden"
           style={{ width: `${pct}%` }}
         >
           <svg
-            viewBox={`0 0 240 ${height}`}
-            preserveAspectRatio="none"
-            className="w-full h-full"
+            width={widthPx}
+            height={height}
+            viewBox={`0 0 ${widthPx} ${height}`}
+            className="block max-w-none"
           >
             <path
               d={d}
               fill="none"
               stroke={color}
-              strokeWidth={Math.max(3, height * 0.34)}
+              strokeWidth={strokeWidth}
               strokeLinecap="round"
+              strokeLinejoin="round"
             />
           </svg>
         </div>

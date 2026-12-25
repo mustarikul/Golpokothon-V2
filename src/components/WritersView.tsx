@@ -57,20 +57,6 @@ export const WritersView: React.FC<{
     );
   }, [catalog, category, query]);
 
-  const groupedWriters = useMemo(() => {
-    if (category !== 'writers') return null;
-    const map = new Map<string, CatalogGroup[]>();
-    for (const w of items) {
-      const basis = (w.en || w.bn).trim();
-      const first = [...basis][0] || '#';
-      const key = /[a-z]/i.test(first) ? first.toUpperCase() : first;
-      const list = map.get(key) || [];
-      list.push(w);
-      map.set(key, list);
-    }
-    return Array.from(map.entries());
-  }, [category, items]);
-
   const counts = catalog
     ? {
         writers: catalog.writers.length,
@@ -214,38 +200,14 @@ export const WritersView: React.FC<{
           >
             Nothing matched “{query.trim()}”.
           </div>
-        ) : category === 'writers' && groupedWriters ? (
-          <div className="space-y-6">
-            {groupedWriters.map(([letter, list]) => (
-              <section key={letter} className="space-y-2.5">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="w-9 h-9 rounded-2xl inline-flex items-center justify-center type-title-expressive text-base"
-                    style={{
-                      backgroundColor: 'var(--md-tertiary-container)',
-                      color: 'var(--md-on-tertiary-container)',
-                    }}
-                  >
-                    {letter}
-                  </span>
-                  <span
-                    className="text-xs tabular-nums"
-                    style={{ color: 'var(--md-on-surface-variant)' }}
-                  >
-                    {list.length} {list.length === 1 ? 'author' : 'authors'}
-                  </span>
-                </div>
-
-                <div
-                  className={`grid gap-2.5 ${
-                    phoneMode ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
-                  }`}
-                >
-                  {list.map((g) => (
-                    <GroupRowCard key={g.id} group={g} onOpen={() => onOpenGroup(g)} />
-                  ))}
-                </div>
-              </section>
+        ) : category === 'writers' ? (
+          <div
+            className={`grid gap-2.5 ${
+              phoneMode ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+            }`}
+          >
+            {items.map((g) => (
+              <GroupRowCard key={g.id} group={g} onOpen={() => onOpenGroup(g)} />
             ))}
           </div>
         ) : (

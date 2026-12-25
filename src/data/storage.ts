@@ -1,4 +1,4 @@
-import type { Cue, Episode, PlaylistStub, VideoStub } from './models';
+import type { Cue, Episode, HistoryEntry, PlaylistStub, VideoStub } from './models';
 import { ChannelId } from './channels';
 
 const KEYS = {
@@ -9,6 +9,7 @@ const KEYS = {
   positions: 'gk_positions',
   completed: 'gk_completed',
   lastPlayed: 'gk_last_played',
+  history: 'gk_history',
   seeds: 'gk_color_seeds',
   playlistsPrefix: 'gk_playlists_',
   videosPrefix: 'gk_videos_',
@@ -93,6 +94,29 @@ export const prefs = {
     const map = readJson<Record<string, number>>(KEYS.lastPlayed, {});
     map[id] = ts;
     writeJson(KEYS.lastPlayed, map);
+  },
+
+  getHistory(): HistoryEntry[] {
+    const list = readJson<HistoryEntry[]>(KEYS.history, []);
+    return list.sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0));
+  },
+  upsertHistory(entry: HistoryEntry) {
+    const list = readJson<HistoryEntry[]>(KEYS.history, []);
+    const idx = list.findIndex((x) => x.id === entry.id);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...entry };
+    } else {
+      list.unshift(entry);
+    }
+    // Keep up to 150 most recent episodes so storage stays fast and compact
+    const trimmed = list
+      .sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0))
+      .slice(0, 150);
+    writeJson(KEYS.history, trimmed);
+  },
+  removeHistory(id: string) {
+    const list = readJson<HistoryEntry[]>(KEYS.history, []).filter((x) => x.id !== id);
+    writeJson(KEYS.history, list);
   },
 
   getSeed(key: string): number | null | undefined {

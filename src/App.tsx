@@ -5,6 +5,7 @@ import {
   type Cue,
   type DlState,
   type Episode,
+  type HistoryEntry,
   type Load,
   type PlaylistStub,
   type ReleaseInfo,
@@ -53,6 +54,8 @@ import { Pixel8aFrame } from './components/Pixel8aFrame';
 import { usePhoneMode } from './context/PhoneContext';
 import { useAudioEngine, type QueueTrack } from './player/useAudioEngine';
 import { useSleepTimer } from './hooks/useSleepTimer';
+import { haptics } from './utils/haptics';
+import { nativeBridge } from './utils/nativeBridge';
 
 interface ActiveCollection {
   playlist: TaggedPlaylist;
@@ -139,16 +142,31 @@ export const App: React.FC = () => {
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
   const [collection, setCollection] = useState<ActiveCollection | null>(null);
   const [showPlayer, setShowPlayer] = useState(false);
+  const [routeStack, setRouteStack] = useState<AppRoute[]>([]);
+  const playerBackRef = useRef<(() => boolean) | null>(null);
 
-  const selectRoute = useCallback((next: AppRoute) => {
-    setCollection(null);
-    setRoute(next);
-  }, []);
+  const selectRoute = useCallback(
+    (next: AppRoute) => {
+      setCollection(null);
+      setRoute((cur) => {
+        if (cur !== next) {
+          setRouteStack((prev) => [...prev.slice(-12), cur]);
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const openExploreCategory = useCallback((cat: ExploreCategory) => {
     setExploreCategory(cat);
     setCollection(null);
-    setRoute('writers');
+    setRoute((cur) => {
+      if (cur !== 'writers') {
+        setRouteStack((prev) => [...prev.slice(-12), cur]);
+      }
+      return 'writers';
+    });
   }, []);
 
   // ---- Snackbar ----
@@ -203,8 +221,9 @@ export const App: React.FC = () => {
     prefs.getCaptionIndex(),
   );
   const [bundledIds, setBundledIds] = useState<Set<string>>(new Set());
-  const [, setProgressRev] = useState(0);
+  const [progressRev, setProgressRev] = useState(0);
   const bumpProgress = useCallback(() => setProgressRev((r) => r + 1), []);
+  const history = useMemo(() => prefs.getHistory(), [progressRev]);
 
   useEffect(() => {
     let active = true;
@@ -253,7 +272,7 @@ export const App: React.FC = () => {
 
   // ---- Audio Player + Sleep Timer ----
   const onTrackEndedRef = useRef<((isLastInQueue: boolean) => boolean) | null>(null);
-  const engine = useAudioEngine(bumpProgress, onTrackEndedRef);
+  const engine = useAudioEngine(bumpProgress, onTrackEndedRef, compact);
   const sleepTimer = useSleepTimer({
     playing: engine.ui.playing,
     onPause: engine.pause,
@@ -291,6 +310,11 @@ export const App: React.FC = () => {
         if (res.source === 'youtube') {
           prefs.setCaptionIndex(id, res.hasBengali);
           setCaptionsMap((prev) => ({ ...prev, [id]: res.hasBengali }));
+        }
+        if (localEp && parsed.length > 0 && res.lang) {
+          void idbLibrary.setCaptions(localEp, parsed, res.lang).then((updated) => {
+            setLibrary((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+          });
         }
       } catch {
         if (!cancelled) setCues([]);
@@ -585,41 +609,61 @@ export const App: React.FC = () => {
           // continue even if captions fail
         }
 
-        setDl({ progress: null, stage: 'Downloading audio' });
-        const audioRes = await fetch(
-          `/api/audio?id=${encodeURIComponent(v.id)}&compact=${compact ? '1' : '0'}`,
-        );
-        if (!audioRes.ok) {
-          const errBody = await audioRes.json().catch(() => ({}));
-          throw new Error(
-            (errBody as { error?: string }).error || `Audio HTTP ${audioRes.status}`,
+        let audioMime = 'audio/mp4';
+        let audioSize = 0;
+        let audioBlob: Blob | null = null;
+        let localAudioPath: string | null = null;
+
+        if (nativeBridge.hasAudioDownloader()) {
+          setDl({ progress: 0, stage: 'Downloading audio' });
+          const res = await nativeBridge.downloadAudio(v.id, compact, (progress) => {
+            setDl({ progress, stage: 'Downloading audio' });
+          });
+          if (!res.ok || !res.path) {
+            throw new Error(res.error || 'Download failed');
+          }
+          localAudioPath = res.path;
+          audioMime = res.mime || 'audio/mp4';
+          audioSize = Number(res.size || 0);
+          audioBlob = new Blob([], { type: audioMime });
+        } else {
+          setDl({ progress: null, stage: 'Downloading audio' });
+          const audioRes = await fetch(
+            `/api/audio?id=${encodeURIComponent(v.id)}&compact=${compact ? '1' : '0'}`,
           );
-        }
+          if (!audioRes.ok) {
+            const errBody = await audioRes.json().catch(() => ({}));
+            throw new Error(
+              (errBody as { error?: string }).error || `Audio HTTP ${audioRes.status}`,
+            );
+          }
 
-        const total = Number(audioRes.headers.get('content-length') || 0);
-        const mime = audioRes.headers.get('content-type') || 'audio/mp4';
-        const reader = audioRes.body?.getReader();
-        const chunks: Uint8Array[] = [];
-        let received = 0;
+          const total = Number(audioRes.headers.get('content-length') || 0);
+          audioMime = audioRes.headers.get('content-type') || 'audio/mp4';
+          const reader = audioRes.body?.getReader();
+          const chunks: Uint8Array[] = [];
+          let received = 0;
 
-        if (reader) {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-              chunks.push(value);
-              received += value.length;
-              if (total > 0) {
-                setDl({ progress: Math.min(1, received / total), stage: 'Downloading audio' });
+          if (reader) {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                received += value.length;
+                if (total > 0) {
+                  setDl({ progress: Math.min(1, received / total), stage: 'Downloading audio' });
+                }
               }
             }
           }
+          const blobParts = chunks.map(
+            (c) => c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength) as ArrayBuffer,
+          );
+          audioBlob = new Blob(blobParts, { type: audioMime });
+          if (audioBlob.size === 0) throw new Error('Empty audio response');
+          audioSize = audioBlob.size;
         }
-        const blobParts = chunks.map(
-          (c) => c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength) as ArrayBuffer,
-        );
-        const audioBlob = new Blob(blobParts, { type: mime });
-        if (audioBlob.size === 0) throw new Error('Empty audio response');
 
         let thumbBlob: Blob | null = null;
         if (v.thumb) {
@@ -637,14 +681,15 @@ export const App: React.FC = () => {
           channel: v.uploader || channelById(ch).title,
           durationSec: v.durationSec,
           thumb: v.thumb,
-          audioMime: mime,
-          audioSize: audioBlob.size,
+          audioMime,
+          audioSize,
           hasCaptions: parsedCues.length > 0,
           captionLang,
           downloadedAt: Date.now(),
           playlist: playlist?.name ?? null,
           playlistUrl: playlist?.url ?? null,
           hasLocalThumb: Boolean(thumbBlob),
+          localAudioPath,
         };
 
         await idbLibrary.save(ep, audioBlob, parsedCues, thumbBlob);
@@ -654,12 +699,15 @@ export const App: React.FC = () => {
           setThumbUrls((prev) => ({ ...prev, [ep.id]: url }));
         }
         setDl(null);
+        haptics.confirm();
+        showToast('Saved offline');
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setDl({ progress: null, stage: 'Failed', error: msg });
+        haptics.warn();
       }
     },
-    [compact],
+    [compact, showToast],
   );
 
   const pumpDownloads = useCallback(() => {
@@ -698,6 +746,8 @@ export const App: React.FC = () => {
   const deleteEpisode = useCallback(
     async (ep: Episode) => {
       engine.stopIfPlaying(ep.id);
+      if (ep.localAudioPath) nativeBridge.deleteAudio(ep.localAudioPath);
+      else nativeBridge.deleteAudio(ep.id);
       await idbLibrary.remove(ep.id);
       setLibrary((prev) => prev.filter((e) => e.id !== ep.id));
       if (thumbUrls[ep.id]) {
@@ -715,6 +765,7 @@ export const App: React.FC = () => {
 
   const deleteAllDownloads = useCallback(async () => {
     library.forEach((ep) => engine.stopIfPlaying(ep.id));
+    nativeBridge.clearAllAudio();
     await idbLibrary.clearAll();
     Object.values(thumbUrls).forEach((u) => URL.revokeObjectURL(u));
     setLibrary([]);
@@ -748,6 +799,7 @@ export const App: React.FC = () => {
               durationSec: ep?.durationSec || p.video.durationSec,
               thumb: ep?.thumb || p.video.thumb,
               isLocal: Boolean(ep),
+              localAudioPath: ep?.localAudioPath ?? null,
             };
           });
         }
@@ -763,6 +815,7 @@ export const App: React.FC = () => {
           durationSec: ep?.durationSec || video.durationSec,
           thumb: ep?.thumb || video.thumb,
           isLocal: Boolean(ep),
+          localAudioPath: ep?.localAudioPath ?? null,
         },
       ];
     },
@@ -782,23 +835,46 @@ export const App: React.FC = () => {
   const handlePlayEpisodeId = useCallback(
     (id: string) => {
       const ep = libraryById[id];
-      if (!ep) return;
+      const hist = history.find((h) => h.id === id);
+      const catVid = catalog?.videos[id];
+      if (!ep && !hist && !catVid) return;
       const asVideo: VideoStub = {
-        id: ep.id,
-        url: `https://www.youtube.com/watch?v=${ep.id}`,
-        title: ep.title,
-        durationSec: ep.durationSec,
-        thumb: ep.thumb,
-        uploader: ep.channel,
+        id,
+        url: `https://www.youtube.com/watch?v=${id}`,
+        title: ep?.title || hist?.title || catVid?.t || '',
+        durationSec: ep?.durationSec || hist?.durationSec || catVid?.d || 0,
+        thumb: ep?.thumb || hist?.thumb || ytThumbUrl(id),
+        uploader: ep?.channel || hist?.channel || catVid?.w || catVid?.u || '',
       };
-      const fakePl = ep.playlistUrl
-        ? { url: ep.playlistUrl, name: ep.playlist || '', count: 0, thumb: ep.thumb }
+      const plUrl = ep?.playlistUrl ?? hist?.playlistUrl ?? null;
+      const plName = ep?.playlist ?? hist?.playlist ?? '';
+      const fakePl = plUrl
+        ? { url: plUrl, name: plName, count: 0, thumb: asVideo.thumb }
         : null;
       const q = buildQueueForVideo(asVideo, fakePl, ChannelId.SHORT);
       engine.playQueue(q, id);
       setShowPlayer(true);
     },
-    [buildQueueForVideo, engine, libraryById],
+    [buildQueueForVideo, catalog, engine, history, libraryById],
+  );
+
+  const toggleCompleted = useCallback(
+    (item: HistoryEntry, done: boolean) => {
+      prefs.setCompleted(item.id, done);
+      if (done) {
+        prefs.setPosition(item.id, 0);
+      }
+      prefs.setLastPlayed(item.id, Date.now());
+      prefs.upsertHistory({
+        ...item,
+        positionMs: done ? 0 : item.positionMs,
+        completed: done,
+        lastPlayedAt: Date.now(),
+      });
+      bumpProgress();
+      showToast(done ? 'Marked as completed' : 'Marked as unfinished');
+    },
+    [bumpProgress, showToast],
   );
 
   const storyKeyFor = useCallback((playlistUrl: string, videoId: string): string | null => {
@@ -874,6 +950,82 @@ export const App: React.FC = () => {
 
   const availableRelease: ReleaseInfo | null =
     showUpdateOverlay && updateState.kind === 'available' ? updateState.info : null;
+
+  // ---- Unified Back Navigation (Android Back Gesture + Browser Back Button) ----
+  const handleBackAction = useCallback((): boolean => {
+    if (showPlayer && playerBackRef.current?.()) {
+      haptics.tick();
+      return true;
+    }
+    if (showUpdateOverlay) {
+      haptics.tick();
+      setShowUpdateOverlay(false);
+      return true;
+    }
+    if (showPlayer) {
+      haptics.tick();
+      setShowPlayer(false);
+      return true;
+    }
+    if (collection?.seriesKey) {
+      haptics.tick();
+      setCollection({ playlist: collection.playlist, seriesKey: null });
+      return true;
+    }
+    if (collection) {
+      haptics.tick();
+      setCollection(null);
+      return true;
+    }
+    if (route !== 'discover' || routeStack.length > 0) {
+      haptics.tick();
+      const prev = routeStack[routeStack.length - 1] ?? 'discover';
+      setRouteStack((s) => s.slice(0, -1));
+      setRoute(prev);
+      return true;
+    }
+    return false;
+  }, [collection, route, routeStack, showPlayer, showUpdateOverlay]);
+
+  useEffect(() => {
+    window.__gkHandleBack = () => (handleBackAction() ? 'handled' : 'exit');
+    return () => {
+      delete window.__gkHandleBack;
+    };
+  }, [handleBackAction]);
+
+  // Web browser history sync so Back button works seamlessly in web previews too
+  const depthKey = `${showUpdateOverlay ? 1 : 0}:${showPlayer ? 1 : 0}:${collection ? 1 : 0}:${collection?.seriesKey || ''}:${route}`;
+  const lastDepthKeyRef = useRef(depthKey);
+  const handlingPopRef = useRef(false);
+
+  useEffect(() => {
+    if (handlingPopRef.current) {
+      handlingPopRef.current = false;
+      lastDepthKeyRef.current = depthKey;
+      return;
+    }
+    if (lastDepthKeyRef.current !== depthKey) {
+      lastDepthKeyRef.current = depthKey;
+      if (depthKey !== '0:0:0::discover') {
+        try {
+          window.history.pushState({ gk: depthKey }, '');
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [depthKey]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (handleBackAction()) {
+        handlingPopRef.current = true;
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [handleBackAction]);
 
   const collectionEnv: CollectionEnv = useMemo(
     () => ({
@@ -982,12 +1134,14 @@ export const App: React.FC = () => {
                   onChannelFilter={setChannelFilter}
                   refreshing={anyPlaylistRefreshing}
                   library={library}
+                  history={history}
                   thumbUrls={thumbUrls}
                   playingId={engine.ui.id}
                   isPlaying={engine.ui.playing}
                   positionMs={engine.ui.positionMs}
                   getSavedPosition={(id) => prefs.getPosition(id)}
                   getLastPlayed={(id) => prefs.getLastPlayed(id)}
+                  isCompleted={(id) => prefs.isCompleted(id)}
                   onRefresh={() => void refreshVisibleChannels()}
                   onOpenGroup={(g) => openGroup(g, null)}
                   onOpenExplore={openExploreCategory}
@@ -1004,14 +1158,17 @@ export const App: React.FC = () => {
               ) : route === 'library' ? (
                 <LibraryView
                   library={library}
+                  history={history}
                   thumbUrls={thumbUrls}
                   playingId={engine.ui.id}
                   isPlaying={engine.ui.playing}
                   positionMs={engine.ui.positionMs}
                   getSavedPosition={(id) => prefs.getPosition(id)}
+                  getLastPlayed={(id) => prefs.getLastPlayed(id)}
                   isCompleted={(id) => prefs.isCompleted(id)}
                   onPlay={handlePlayEpisodeId}
                   onDelete={(ep) => void deleteEpisode(ep)}
+                  onToggleCompleted={toggleCompleted}
                   onBrowseDiscover={() => selectRoute('discover')}
                 />
               ) : (
@@ -1100,6 +1257,9 @@ export const App: React.FC = () => {
               onNext={engine.next}
               onSpeed={engine.setSpeed}
               onJumpQueue={(id) => engine.playQueue(engine.queue, id)}
+              onRegisterBack={(fn) => {
+                playerBackRef.current = fn;
+              }}
             />
           )}
 

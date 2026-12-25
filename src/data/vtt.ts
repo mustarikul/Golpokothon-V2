@@ -1,10 +1,11 @@
 import type { Cue } from './models';
 
-const TIMING = /((?:\d+:)?\d{2}:\d{2}\.\d{3})\s*-->\s*((?:\d+:)?\d{2}:\d{2}\.\d{3})/;
+const TIMING = /((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})/;
 const TAGS = /<[^>]+>/g;
 
 function parseMs(ts: string): number {
-  const parts = ts.split(':');
+  const normalized = ts.replace(',', '.');
+  const parts = normalized.split(':');
   const [h, m, sec] = parts.length === 3 ? parts : ['0', parts[0], parts[1]];
   const [s, milli] = sec.split('.');
   return (
@@ -23,13 +24,84 @@ function cleanLine(s: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, n) => String.fromCharCode(Number.parseInt(n, 16)))
     .replace(/&nbsp;/g, ' ')
     .replace(/\u00a0/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
-/** WebVTT -> Cue list. Also tidies YouTube auto-caption "rolling" duplicates. */
+function parseJson3(text: string): Cue[] {
+  try {
+    const data = JSON.parse(text) as { events?: Array<{ tStartMs?: number; dDurationMs?: number; segs?: Array<{ utf8?: string }> }> };
+    if (!Array.isArray(data?.events)) return [];
+    const out: Cue[] = [];
+    for (const ev of data.events) {
+      if (!Array.isArray(ev.segs)) continue;
+      const start = Number(ev.tStartMs ?? 0);
+      const dur = Number(ev.dDurationMs ?? 3000);
+      const raw = ev.segs.map((s) => s.utf8 ?? '').join('');
+      const cleaned = cleanLine(raw);
+      if (!cleaned) continue;
+      if (out.length > 0 && out[out.length - 1].t === cleaned) {
+        out[out.length - 1].e = Math.max(out[out.length - 1].e, start + dur);
+      } else {
+        out.push({ s: start, e: start + dur, t: cleaned });
+      }
+    }
+    return out.sort((a, b) => a.s - b.s);
+  } catch {
+    return [];
+  }
+}
+
+function parseXmlCaptions(text: string): Cue[] {
+  const out: Cue[] = [];
+  // Handles both <text start="1.23" dur="4.56">...</text> (srv1) and <p t="1230" d="4560">...</p> (srv3)
+  const textTag = /<text\s+[^>]*start="([\d.]+)"(?:[^>]*dur="([\d.]+)")?[^>]*>([\s\S]*?)<\/text>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = textTag.exec(text)) !== null) {
+    const s = Math.round(Number(m[1]) * 1000);
+    const d = Math.round(Number(m[2] || 3) * 1000);
+    const t = cleanLine(m[3]);
+    if (!t) continue;
+    if (out.length > 0 && out[out.length - 1].t === t) {
+      out[out.length - 1].e = Math.max(out[out.length - 1].e, s + d);
+    } else {
+      out.push({ s, e: s + d, t });
+    }
+  }
+  if (out.length > 0) return out.sort((a, b) => a.s - b.s);
+
+  const pTag = /<p\s+[^>]*t="(\d+)"(?:[^>]*d="(\d+)")?[^>]*>([\s\S]*?)<\/p>/gi;
+  while ((m = pTag.exec(text)) !== null) {
+    const s = Number(m[1]);
+    const d = Number(m[2] || 3000);
+    const t = cleanLine(m[3]);
+    if (!t) continue;
+    if (out.length > 0 && out[out.length - 1].t === t) {
+      out[out.length - 1].e = Math.max(out[out.length - 1].e, s + d);
+    } else {
+      out.push({ s, e: s + d, t });
+    }
+  }
+  return out.sort((a, b) => a.s - b.s);
+}
+
+/** WebVTT / SRT / YouTube XML / YouTube JSON3 -> Cue list. Tidies rolling auto-caption duplicates. */
 export function parseVtt(text: string): Cue[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('{')) {
+    const jsonCues = parseJson3(trimmed);
+    if (jsonCues.length > 0) return jsonCues;
+  }
+  if (trimmed.startsWith('<') || trimmed.includes('<transcript') || trimmed.includes('<timedtext')) {
+    const xmlCues = parseXmlCaptions(trimmed);
+    if (xmlCues.length > 0) return xmlCues;
+  }
+
   const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const out: Cue[] = [];
   let prevLines: string[] = [];

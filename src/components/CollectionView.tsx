@@ -477,9 +477,15 @@ const EpisodeCard: React.FC<{
         ? 'AI CC'
         : null;
 
+  const statusText = done
+    ? 'Completed'
+    : posMs > 5000 && posMs < totalMs - 10_000
+      ? `${fmtTime(posMs)} / ${fmtTime(totalMs)}`
+      : fmtTime(totalMs);
+
   const meta = [
     subtitle,
-    fmtTime(video.durationSec * 1000),
+    statusText,
     ep ? fmtSize(ep.audioSize) : `~${fmtSize(estimateBytes(video.durationSec, env.compact))}`,
     ccText,
   ]

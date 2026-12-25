@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowRight, Play, RefreshCw, Search, X } from 'lucide-react';
 import { usePhoneMode } from '../context/PhoneContext';
 import { ChannelId } from '../data/channels';
-import type { Episode, PlaylistStub } from '../data/models';
+import type { Episode, HistoryEntry, PlaylistStub } from '../data/models';
 import { ytThumbUrl, type CatalogGroup, type CuratedCatalog } from '../data/catalog';
 import { displayTitle, storyByline } from '../data/stories';
 import { fmtTime, usableSaved } from '../data/api';
@@ -31,12 +31,14 @@ export const DiscoverView: React.FC<{
   onChannelFilter: (f: ChannelFilter) => void;
   refreshing: boolean;
   library: Episode[];
+  history: HistoryEntry[];
   thumbUrls: Record<string, string>;
   playingId: string | null;
   isPlaying: boolean;
   positionMs: number;
   getSavedPosition: (id: string) => number;
   getLastPlayed: (id: string) => number;
+  isCompleted: (id: string) => boolean;
   onRefresh: () => void;
   onOpenGroup: (g: CatalogGroup) => void;
   onOpenExplore: (cat: ExploreCategory) => void;
@@ -49,12 +51,14 @@ export const DiscoverView: React.FC<{
   onChannelFilter,
   refreshing,
   library,
+  history,
   thumbUrls,
   playingId,
   isPlaying,
   positionMs,
   getSavedPosition,
   getLastPlayed,
+  isCompleted,
   onRefresh,
   onOpenGroup,
   onOpenExplore,
@@ -63,16 +67,41 @@ export const DiscoverView: React.FC<{
   const phoneMode = usePhoneMode();
   const [query, setQuery] = useState('');
 
-  const inProgress = useMemo(
-    () =>
-      library
-        .filter(
-          (ep) =>
-            ep.id === playingId || usableSaved(getSavedPosition(ep.id), ep.durationSec) > 0,
-        )
-        .sort((a, b) => getLastPlayed(b.id) - getLastPlayed(a.id)),
-    [library, playingId, getSavedPosition, getLastPlayed],
-  );
+  // Merge listening history (streamed + offline) with offline library so partially played episodes always appear.
+  const inProgress = useMemo(() => {
+    const map = new Map<string, HistoryEntry>();
+    for (const h of history) {
+      map.set(h.id, h);
+    }
+    for (const ep of library) {
+      if (!map.has(ep.id)) {
+        map.set(ep.id, {
+          id: ep.id,
+          title: ep.title,
+          channel: ep.channel,
+          playlist: ep.playlist,
+          playlistUrl: ep.playlistUrl,
+          durationSec: ep.durationSec,
+          thumb: ep.thumb,
+          positionMs: getSavedPosition(ep.id),
+          completed: isCompleted(ep.id),
+          lastPlayedAt: getLastPlayed(ep.id),
+        });
+      }
+    }
+    return Array.from(map.values())
+      .filter((item) => {
+        if (item.id === playingId) return true;
+        if (isCompleted(item.id) || item.completed) return false;
+        const saved = Math.max(getSavedPosition(item.id), item.positionMs || 0);
+        return usableSaved(saved, item.durationSec) > 0;
+      })
+      .sort(
+        (a, b) =>
+          Math.max(getLastPlayed(b.id), b.lastPlayedAt || 0) -
+          Math.max(getLastPlayed(a.id), a.lastPlayedAt || 0),
+      );
+  }, [history, library, playingId, getSavedPosition, getLastPlayed, isCompleted]);
 
   const filterByChannel = (g: CatalogGroup) => {
     if (channelFilter === ChannelId.SHORT) return g.shortCount > 0;
@@ -360,19 +389,29 @@ export const DiscoverView: React.FC<{
                   </p>
 
                   {heroEpisode && (
-                    <div className="max-w-md pt-0.5">
+                    <div className="max-w-md pt-0.5 space-y-1">
                       <WavyLinearProgress
                         fraction={
-                          (heroEpisode.id === playingId
-                            ? positionMs
-                            : getSavedPosition(heroEpisode.id)) /
-                          Math.max(1, heroEpisode.durationSec * 1000)
+                          Math.max(
+                            heroEpisode.id === playingId
+                              ? positionMs
+                              : Math.max(getSavedPosition(heroEpisode.id), heroEpisode.positionMs || 0),
+                            0,
+                          ) / Math.max(1, heroEpisode.durationSec * 1000)
                         }
                         active={heroEpisode.id === playingId && isPlaying}
                         height={10}
                         color="var(--md-primary)"
                         trackColor="color-mix(in srgb, var(--md-on-primary-container) 18%, transparent)"
                       />
+                      <p className="text-[11px] font-medium opacity-75 tabular-nums">
+                        {fmtTime(
+                          heroEpisode.id === playingId
+                            ? positionMs
+                            : Math.max(getSavedPosition(heroEpisode.id), heroEpisode.positionMs || 0),
+                        )}{' '}
+                        of {fmtTime(heroEpisode.durationSec * 1000)} played
+                      </p>
                     </div>
                   )}
 
@@ -454,7 +493,10 @@ export const DiscoverView: React.FC<{
                 <h2 className="type-title-expressive text-lg">Pick up where you left off</h2>
                 <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x">
                   {carouselEpisodes.map((ep) => {
-                    const saved = ep.id === playingId ? positionMs : getSavedPosition(ep.id);
+                    const saved =
+                      ep.id === playingId
+                        ? positionMs
+                        : Math.max(getSavedPosition(ep.id), ep.positionMs || 0);
                     const frac = saved / Math.max(1, ep.durationSec * 1000);
                     return (
                       <button

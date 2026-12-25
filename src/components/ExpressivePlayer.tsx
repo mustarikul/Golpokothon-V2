@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ExternalLink,
@@ -71,6 +71,7 @@ interface ExpressivePlayerProps {
   onNext: () => void;
   onSpeed: (speed: number) => void;
   onJumpQueue: (id: string) => void;
+  onRegisterBack?: (handler: (() => boolean) | null) => void;
 }
 
 export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
@@ -99,6 +100,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
   onNext,
   onSpeed,
   onJumpQueue,
+  onRegisterBack,
 }) => {
   const phoneMode = usePhoneMode();
   const [dragging, setDragging] = useState(false);
@@ -106,6 +108,23 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
   const [panelTab, setPanelTab] = useState<'transcript' | 'queue'>('transcript');
   const [mobileView, setMobileView] = useState<'stage' | 'transcript' | 'queue'>('stage');
   const [showSleepSheet, setShowSleepSheet] = useState(false);
+
+  // Register layered back handler: Sleep sheet -> Transcript/Queue sub-view -> collapse player
+  useEffect(() => {
+    if (!onRegisterBack) return;
+    onRegisterBack(() => {
+      if (showSleepSheet) {
+        setShowSleepSheet(false);
+        return true;
+      }
+      if (mobileView !== 'stage') {
+        setMobileView('stage');
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBack(null);
+  }, [mobileView, onRegisterBack, showSleepSheet]);
 
   const max = Math.max(1, durationMs);
   const shown = dragging ? dragValue : Math.min(positionMs, max);
@@ -427,6 +446,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   aria-label="Seek position"
                   className="m3-seek-overlay absolute inset-0 w-full h-full"
                   onChange={(e) => {
+                    haptics.drag();
                     setDragging(true);
                     setDragValue(Number(e.target.value));
                   }}

@@ -20,6 +20,22 @@ export interface Episode {
   playlist: string | null;
   playlistUrl: string | null;
   hasLocalThumb: boolean;
+  /** Native Android filesystem path when downloaded inside the Capacitor APK. */
+  localAudioPath?: string | null;
+}
+
+/** Lightweight listening history entry tracked for both streamed and offline episodes. */
+export interface HistoryEntry {
+  id: string;
+  title: string;
+  channel: string;
+  playlist: string | null;
+  playlistUrl: string | null;
+  durationSec: number;
+  thumb: string | null;
+  positionMs: number;
+  completed: boolean;
+  lastPlayedAt: number;
 }
 
 export interface PlaylistStub {
