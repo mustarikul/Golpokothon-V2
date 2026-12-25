@@ -62,6 +62,7 @@ export function useAudioEngine(onProgressBump: () => void) {
   const modeRef = useRef<'local' | 'youtube' | 'idle'>('idle');
   const speedRef = useRef(1);
   const tickCountRef = useRef(0);
+  const [queue, setQueue] = useState<QueueTrack[]>([]);
 
   const [ui, setUi] = useState<PlayerUiState>({
     id: null,
@@ -370,6 +371,7 @@ export function useAudioEngine(onProgressBump: () => void) {
         return;
       }
       queueRef.current = items;
+      setQueue(items);
       const idx = Math.max(0, items.findIndex((it) => it.id === startId));
       void loadTrack(idx);
     },
@@ -431,6 +433,7 @@ export function useAudioEngine(onProgressBump: () => void) {
       }
     }
     queueRef.current = [];
+    setQueue([]);
     indexRef.current = -1;
     modeRef.current = 'idle';
     setUi({
@@ -477,6 +480,7 @@ export function useAudioEngine(onProgressBump: () => void) {
 
   return {
     ui,
+    queue,
     currentTrack,
     ytHostRef,
     playQueue,

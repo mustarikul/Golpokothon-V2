@@ -1,6 +1,8 @@
 import React, { useMemo } from 'react';
-import { APP_VERSION, type ReleaseInfo } from '../data/models';
-import { GolpokothonLogo } from './Icons';
+import { ExternalLink } from 'lucide-react';
+import { APP_VERSION, UPDATE_REPO, type ReleaseInfo } from '../data/models';
+import { haptics } from '../utils/haptics';
+import { GolpokothonMark, MorphArtworkFrame } from './ExpressiveShapes';
 
 function mbText(bytes: number): string {
   return bytes > 0 ? `${Math.round(bytes / 1_000_000)} MB` : '—';
@@ -32,7 +34,7 @@ export const UpdateOverlay: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex flex-col items-center justify-between px-6 py-10"
+      className="fixed inset-0 z-[60] flex flex-col items-center justify-between px-6 py-10 m3-sheet-enter"
       style={{
         backgroundColor: 'var(--md-surface)',
         color: 'var(--md-on-surface)',
@@ -43,46 +45,42 @@ export const UpdateOverlay: React.FC<{
     >
       <div />
 
-      <div className="flex flex-col items-center max-w-md w-full text-center">
-        <div className="relative w-52 h-52 flex items-center justify-center">
-          <svg viewBox="0 0 220 220" className="absolute inset-0 w-full h-full" aria-hidden="true">
-            <circle
-              cx="110"
-              cy="110"
-              r="100"
-              fill="none"
-              stroke="var(--md-primary)"
-              strokeWidth="4"
-            />
-          </svg>
-          <div
-            className="w-40 h-40 rounded-full flex items-center justify-center"
-            style={{
-              backgroundColor: 'var(--md-primary-container)',
-              color: 'var(--md-on-primary-container)',
-            }}
-          >
-            <GolpokothonLogo
-              className="w-28 h-28"
-              bgColor="var(--md-on-primary-container)"
-              barColor="var(--md-primary-container)"
-            />
-          </div>
+      <div className="flex flex-col items-center max-w-md w-full text-center m3-pop-in">
+        <div className="w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center">
+          <MorphArtworkFrame variant="cookie" animate className="w-full h-full drop-shadow-md">
+            <div
+              className="w-full h-full flex items-center justify-center"
+              style={{
+                backgroundColor: 'var(--md-primary-container)',
+                color: 'var(--md-on-primary-container)',
+              }}
+            >
+              <GolpokothonMark
+                className="w-24 h-24 sm:w-28 sm:h-28"
+                bgColor="var(--md-primary)"
+                barColor="var(--md-on-primary)"
+              />
+            </div>
+          </MorphArtworkFrame>
         </div>
 
-        <h2 className="font-display-expressive text-2xl sm:text-3xl mt-6">Update available</h2>
-        <p className="text-base mt-1.5 tabular-nums" style={{ color: 'var(--md-on-surface-variant)' }}>
-          Version {APP_VERSION} &rarr; {info.version} &middot; {mbText(info.sizeBytes)}
+        <h2 className="type-display-lg text-3xl sm:text-4xl mt-6">Update available</h2>
+        <p
+          className="text-sm sm:text-base mt-2 tabular-nums"
+          style={{ color: 'var(--md-on-surface-variant)' }}
+        >
+          v{APP_VERSION} &rarr; v{info.version} &middot; {mbText(info.sizeBytes)}
         </p>
+        <p className="text-xs mt-1 opacity-70">{UPDATE_REPO}</p>
 
         <div
-          className="w-full mt-5 p-5 rounded-[28px] text-left"
-          style={{ backgroundColor: 'var(--md-surface-container-high)' }}
+          className="w-full mt-6 p-5 rounded-[30px] text-left"
+          style={{ backgroundColor: 'var(--md-surface-container-low)' }}
         >
-          <h3 className="font-chunky text-sm mb-2" style={{ color: 'var(--md-primary)' }}>
+          <h3 className="type-title-expressive text-sm mb-2.5" style={{ color: 'var(--md-primary)' }}>
             What&apos;s new
           </h3>
-          <div className="max-h-60 overflow-y-auto space-y-1.5 text-sm leading-relaxed">
+          <div className="max-h-56 overflow-y-auto space-y-1.5 text-sm leading-relaxed">
             {lines.length === 0 ? (
               <p>Improvements and fixes.</p>
             ) : (
@@ -95,11 +93,14 @@ export const UpdateOverlay: React.FC<{
       <div className="flex items-center gap-3 mt-8">
         <button
           type="button"
-          onClick={onDismiss}
-          className="h-14 px-7 rounded-full text-sm font-medium cursor-pointer"
+          onClick={() => {
+            haptics.tick();
+            onDismiss();
+          }}
+          className="h-14 px-7 m3-morph-btn text-sm font-semibold cursor-pointer"
           style={{
-            border: '1px solid var(--md-outline)',
-            color: 'var(--md-primary)',
+            backgroundColor: 'var(--md-surface-container-high)',
+            color: 'var(--md-on-surface)',
           }}
         >
           Later
@@ -108,13 +109,15 @@ export const UpdateOverlay: React.FC<{
           href={info.pageUrl || info.apkUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center justify-center h-14 px-7 rounded-full text-sm font-medium no-underline"
+          onClick={() => haptics.tap()}
+          className="inline-flex items-center justify-center gap-2 h-14 px-8 m3-morph-btn text-sm font-semibold no-underline"
           style={{
             backgroundColor: 'var(--md-primary)',
             color: 'var(--md-on-primary)',
           }}
         >
-          View release
+          <span>View release</span>
+          <ExternalLink className="w-4 h-4" />
         </a>
       </div>
     </div>

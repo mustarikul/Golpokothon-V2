@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Zap } from 'lucide-react';
 import { CHANNELS, ChannelId, channelById } from './data/channels';
 import {
   AI_CAPTION_LANG,
@@ -12,7 +11,7 @@ import {
   type UpdateState,
   type VideoStub,
 } from './data/models';
-import { displayTitle, groupStories, storyByline, type SeriesStory } from './data/stories';
+import { displayTitle, groupStories, sortedByName, storyByline, type SeriesStory } from './data/stories';
 import { pickGreeting } from './data/greetings';
 import { parseVtt } from './data/vtt';
 import {
@@ -31,17 +30,20 @@ import {
   defaultSeedArgb,
   extractSeedForArtwork,
 } from './theme/artworkTheme';
-import { HomeScreen, PlaylistScreen, StoryScreen } from './components/BrowseScreens';
-import { MiniPlayer } from './components/MiniPlayer';
-import { PlayerScreen } from './components/PlayerScreen';
-import { SettingsDialog } from './components/SettingsDialog';
+import { DesktopNavRail, MobileFloatingNav, type AppRoute } from './components/NavShell';
+import { DiscoverView, type ChannelFilter, type TaggedPlaylist } from './components/DiscoverView';
+import { WritersView } from './components/WritersView';
+import { LibraryView } from './components/LibraryView';
+import { CollectionView, type CollectionEnv } from './components/CollectionView';
+import { SettingsPage } from './components/SettingsPage';
+import { ExpressiveMiniPlayer } from './components/ExpressiveMiniPlayer';
+import { ExpressivePlayer } from './components/ExpressivePlayer';
 import { UpdateOverlay } from './components/UpdateOverlay';
-import type { RowEnv } from './components/Rows';
 import { useAudioEngine, type QueueTrack } from './player/useAudioEngine';
 
-interface NavState {
-  playlist: PlaylistStub | null;
-  storyKey: string | null;
+interface ActiveCollection {
+  playlist: TaggedPlaylist;
+  seriesKey: string | null;
 }
 
 function samePlaylists(a: PlaylistStub[], b: PlaylistStub[]): boolean {
@@ -52,6 +54,10 @@ function samePlaylists(a: PlaylistStub[], b: PlaylistStub[]): boolean {
 function sameVideos(a: VideoStub[], b: VideoStub[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((x, i) => x.id === b[i].id && x.title === b[i].title);
+}
+
+function tagChannelLabel(ch: ChannelId): string {
+  return ch === ChannelId.SHORT ? 'Short' : 'Long';
 }
 
 export const App: React.FC = () => {
@@ -95,13 +101,15 @@ export const App: React.FC = () => {
   const [greeting] = useState(() => pickGreeting());
 
   // ---- Navigation ----
-  const [activeChannel, setActiveChannel] = useState<ChannelId>(ChannelId.SHORT);
-  const [navs, setNavs] = useState<Record<ChannelId, NavState>>({
-    [ChannelId.SHORT]: { playlist: null, storyKey: null },
-    [ChannelId.LONG]: { playlist: null, storyKey: null },
-  });
+  const [route, setRoute] = useState<AppRoute>('discover');
+  const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
+  const [collection, setCollection] = useState<ActiveCollection | null>(null);
   const [showPlayer, setShowPlayer] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+
+  const selectRoute = useCallback((next: AppRoute) => {
+    setCollection(null);
+    setRoute(next);
+  }, []);
 
   // ---- Snackbar ----
   const [toast, setToast] = useState<string | null>(null);
@@ -146,7 +154,6 @@ export const App: React.FC = () => {
       const bSet = new Set(bundled);
       setBundledIds(bSet);
 
-      // Apply bundled captions to downloaded episodes that have none (matches Downloads.kt applyBundled)
       const updatedEps: Episode[] = [];
       for (const ep of eps) {
         if (!ep.hasCaptions && bSet.has(ep.id)) {
@@ -164,7 +171,6 @@ export const App: React.FC = () => {
       if (!active) return;
       setLibrary(updatedEps);
 
-      // Load local thumbnail blob URLs
       const map: Record<string, string> = {};
       for (const ep of updatedEps) {
         if (ep.hasLocalThumb) {
@@ -190,7 +196,7 @@ export const App: React.FC = () => {
   const [cues, setCues] = useState<Cue[]>([]);
   const [loadingCues, setLoadingCues] = useState(false);
 
-  // Load captions for currently playing track (IndexedDB first, else live YouTube/bundled)
+  // Load captions for currently playing track
   useEffect(() => {
     const id = engine.ui.id;
     if (!id) {
@@ -248,7 +254,6 @@ export const App: React.FC = () => {
   // ---- Dynamic Artwork Tinting ----
   const [playingSeed, setPlayingSeed] = useState<number | null>(null);
   const [playlistSeed, setPlaylistSeed] = useState<number | null>(null);
-  const currentNav = navs[activeChannel];
 
   const currentTrackThumb = engine.currentTrack?.thumb || null;
   useEffect(() => {
@@ -266,7 +271,7 @@ export const App: React.FC = () => {
   }, [artworkColors, engine.ui.id, currentTrackThumb]);
 
   useEffect(() => {
-    const pl = currentNav.playlist;
+    const pl = collection?.playlist;
     if (!artworkColors || !pl?.thumb) {
       setPlaylistSeed(null);
       return;
@@ -278,7 +283,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [artworkColors, currentNav.playlist]);
+  }, [artworkColors, collection?.playlist]);
 
   const rootThemeStyle = useMemo(
     () =>
@@ -289,12 +294,12 @@ export const App: React.FC = () => {
     [artworkColors, playingSeed, isDark],
   );
 
-  const browseThemeStyle = useMemo(() => {
-    if (!artworkColors || !currentNav.playlist || playlistSeed == null) return undefined;
+  const collectionThemeStyle = useMemo(() => {
+    if (!artworkColors || !collection || playlistSeed == null) return undefined;
     return buildM3CssVars(playlistSeed, isDark);
-  }, [artworkColors, currentNav.playlist, playlistSeed, isDark]);
+  }, [artworkColors, collection, playlistSeed, isDark]);
 
-  // ---- Caption Probing (max 3 concurrent, matches MainViewModel.kt) ----
+  // ---- Caption Probing (max 3 concurrent) ----
   const probeAbortRef = useRef(0);
   const probePlaylistVideos = useCallback((videos: VideoStub[]) => {
     const runId = ++probeAbortRef.current;
@@ -320,7 +325,7 @@ export const App: React.FC = () => {
     void Promise.all([worker(), worker(), worker()]);
   }, []);
 
-  // ---- Playlist Fetching ----
+  // ---- Playlist Fetching (loads BOTH channels so Discover & Writers have all collections) ----
   const ensurePlaylists = useCallback(async (ch: ChannelId) => {
     if (plLoadingRef.current.has(ch)) return;
     plLoadingRef.current.add(ch);
@@ -332,7 +337,7 @@ export const App: React.FC = () => {
       }
       setPlaylistsByCh((prev) => ({ ...prev, [ch]: { kind: 'loading' } }));
       const fresh = await fetchPlaylists(ch);
-      prefs.savePlaylists(ch, fresh);
+      if (fresh.length > 0) prefs.savePlaylists(ch, fresh);
       setPlaylistsByCh((prev) => ({ ...prev, [ch]: { kind: 'ok', value: fresh } }));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -343,49 +348,72 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (playlistsByCh[activeChannel].kind === 'loading') {
-      void ensurePlaylists(activeChannel);
-    }
-  }, [activeChannel, ensurePlaylists, playlistsByCh]);
+    void ensurePlaylists(ChannelId.SHORT);
+    void ensurePlaylists(ChannelId.LONG);
+  }, [ensurePlaylists]);
 
-  const refreshPlaylists = useCallback(
-    async (ch: ChannelId) => {
+  const refreshChannel = useCallback(
+    async (ch: ChannelId): Promise<'updated' | 'same' | 'err'> => {
       const cur = playlistsByCh[ch];
-      if (plRefreshing[ch]) return;
       if (cur.kind !== 'ok') {
-        void ensurePlaylists(ch);
-        return;
+        await ensurePlaylists(ch);
+        return 'updated';
       }
       setPlRefreshing((prev) => ({ ...prev, [ch]: true }));
       try {
         const fresh = await fetchPlaylists(ch);
         if (fresh.length === 0 || samePlaylists(cur.value, fresh)) {
-          showToast('Up to date');
-        } else {
-          prefs.savePlaylists(ch, fresh);
-          setPlaylistsByCh((prev) => ({ ...prev, [ch]: { kind: 'ok', value: fresh } }));
-          showToast('Updated');
+          return 'same';
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Couldn't refresh: ${msg}`);
+        prefs.savePlaylists(ch, fresh);
+        setPlaylistsByCh((prev) => ({ ...prev, [ch]: { kind: 'ok', value: fresh } }));
+        return 'updated';
+      } catch {
+        return 'err';
       } finally {
         setPlRefreshing((prev) => ({ ...prev, [ch]: false }));
       }
     },
-    [ensurePlaylists, plRefreshing, playlistsByCh, showToast],
+    [ensurePlaylists, playlistsByCh],
   );
 
+  const refreshVisibleChannels = useCallback(async () => {
+    const targets: ChannelId[] =
+      channelFilter === 'all' ? [ChannelId.SHORT, ChannelId.LONG] : [channelFilter];
+    if (targets.some((ch) => plRefreshing[ch])) return;
+    const results = await Promise.all(targets.map((ch) => refreshChannel(ch)));
+    if (results.includes('updated')) showToast('Collections updated');
+    else if (results.every((r) => r === 'err')) showToast("Couldn't refresh channels");
+    else showToast('Up to date');
+  }, [channelFilter, plRefreshing, refreshChannel, showToast]);
+
+  const allTaggedPlaylists: TaggedPlaylist[] = useMemo(() => {
+    const out: TaggedPlaylist[] = [];
+    const s = playlistsByCh[ChannelId.SHORT];
+    const l = playlistsByCh[ChannelId.LONG];
+    if (s.kind === 'ok') {
+      for (const p of s.value) {
+        out.push({ ...p, channel: ChannelId.SHORT, channelLabel: tagChannelLabel(ChannelId.SHORT) });
+      }
+    }
+    if (l.kind === 'ok') {
+      for (const p of l.value) {
+        out.push({ ...p, channel: ChannelId.LONG, channelLabel: tagChannelLabel(ChannelId.LONG) });
+      }
+    }
+    return sortedByName(out, (p) => p.name);
+  }, [playlistsByCh]);
+
   const openPlaylist = useCallback(
-    async (p: PlaylistStub) => {
-      setNavs((prev) => ({ ...prev, [activeChannel]: { playlist: p, storyKey: null } }));
+    async (p: TaggedPlaylist, seriesKey: string | null = null) => {
+      setCollection({ playlist: p, seriesKey });
       const existing = videosByUrl[p.url];
-      if (existing?.kind === 'ok') {
+      if (existing?.kind === 'ok' && existing.value.length > 0) {
         probePlaylistVideos(existing.value);
         return;
       }
       const cached = prefs.cachedVideos(p.url);
-      if (cached) {
+      if (cached && cached.length > 0) {
         setVideosByUrl((prev) => ({ ...prev, [p.url]: { kind: 'ok', value: cached } }));
         probePlaylistVideos(cached);
         return;
@@ -393,7 +421,7 @@ export const App: React.FC = () => {
       setVideosByUrl((prev) => ({ ...prev, [p.url]: { kind: 'loading' } }));
       try {
         const fresh = await fetchVideos(p.url);
-        prefs.saveVideos(p.url, fresh);
+        if (fresh.length > 0) prefs.saveVideos(p.url, fresh);
         setVideosByUrl((prev) => ({ ...prev, [p.url]: { kind: 'ok', value: fresh } }));
         probePlaylistVideos(fresh);
       } catch (err) {
@@ -401,15 +429,15 @@ export const App: React.FC = () => {
         setVideosByUrl((prev) => ({ ...prev, [p.url]: { kind: 'err', message: msg } }));
       }
     },
-    [activeChannel, probePlaylistVideos, videosByUrl],
+    [probePlaylistVideos, videosByUrl],
   );
 
   const refreshPlaylist = useCallback(
-    async (p: PlaylistStub) => {
+    async (p: TaggedPlaylist) => {
       if (vidRefreshing[p.url]) return;
       const cur = videosByUrl[p.url];
       if (!cur || cur.kind !== 'ok') {
-        await openPlaylist(p);
+        await openPlaylist(p, collection?.seriesKey ?? null);
         return;
       }
       setVidRefreshing((prev) => ({ ...prev, [p.url]: true }));
@@ -430,15 +458,15 @@ export const App: React.FC = () => {
         setVidRefreshing((prev) => ({ ...prev, [p.url]: false }));
       }
     },
-    [openPlaylist, probePlaylistVideos, showToast, vidRefreshing, videosByUrl],
+    [collection?.seriesKey, openPlaylist, probePlaylistVideos, showToast, vidRefreshing, videosByUrl],
   );
 
-  // ---- Downloads Queue (max 2 concurrent, matches Downloads.kt) ----
-  const dlQueueRef = useRef<Array<{ video: VideoStub; playlist: PlaylistStub | null }>>([]);
+  // ---- Downloads Queue (max 2 concurrent) ----
+  const dlQueueRef = useRef<Array<{ video: VideoStub; playlist: PlaylistStub | null; ch: ChannelId }>>([]);
   const dlActiveRef = useRef(0);
 
   const runDownload = useCallback(
-    async (v: VideoStub, playlist: PlaylistStub | null) => {
+    async (v: VideoStub, playlist: PlaylistStub | null, ch: ChannelId) => {
       const setDl = (s: DlState | null) => {
         setDownloads((prev) => {
           const next = { ...prev };
@@ -515,7 +543,7 @@ export const App: React.FC = () => {
         const ep: Episode = {
           id: v.id,
           title: v.title,
-          channel: v.uploader || channelById(activeChannel).title,
+          channel: v.uploader || channelById(ch).title,
           durationSec: v.durationSec,
           thumb: v.thumb,
           audioMime: mime,
@@ -540,14 +568,14 @@ export const App: React.FC = () => {
         setDl({ progress: null, stage: 'Failed', error: msg });
       }
     },
-    [activeChannel, compact],
+    [compact],
   );
 
   const pumpDownloads = useCallback(() => {
     while (dlActiveRef.current < 2 && dlQueueRef.current.length > 0) {
       const next = dlQueueRef.current.shift()!;
       dlActiveRef.current++;
-      void runDownload(next.video, next.playlist).finally(() => {
+      void runDownload(next.video, next.playlist, next.ch).finally(() => {
         dlActiveRef.current--;
         pumpDownloads();
       });
@@ -560,18 +588,20 @@ export const App: React.FC = () => {
       const existing = downloads[v.id];
       if (existing && !existing.error) return;
       if (dlQueueRef.current.some((q) => q.video.id === v.id)) return;
+      const ch = collection?.playlist.channel ?? ChannelId.SHORT;
       setDownloads((prev) => ({ ...prev, [v.id]: { progress: null, stage: 'Queued' } }));
-      dlQueueRef.current.push({ video: v, playlist });
+      dlQueueRef.current.push({ video: v, playlist, ch });
       pumpDownloads();
     },
-    [downloads, libraryById, pumpDownloads],
+    [collection?.playlist.channel, downloads, libraryById, pumpDownloads],
   );
 
   const queueDownloadAll = useCallback(
     (videos: VideoStub[], playlist: PlaylistStub) => {
       videos.forEach((v) => queueDownload(v, playlist));
+      showToast(`Queued ${videos.length} episodes`);
     },
-    [queueDownload],
+    [queueDownload, showToast],
   );
 
   const deleteEpisode = useCallback(
@@ -587,8 +617,9 @@ export const App: React.FC = () => {
           return next;
         });
       }
+      showToast('Removed offline download');
     },
-    [engine, thumbUrls],
+    [engine, showToast, thumbUrls],
   );
 
   const deleteAllDownloads = useCallback(async () => {
@@ -602,10 +633,10 @@ export const App: React.FC = () => {
 
   // ---- Play helper (builds multi-part story queue when applicable) ----
   const buildQueueForVideo = useCallback(
-    (video: VideoStub, playlist: PlaylistStub | null): QueueTrack[] => {
+    (video: VideoStub, playlist: PlaylistStub | null, fallbackChannel: ChannelId): QueueTrack[] => {
       const playlistUrl = playlist?.url ?? null;
       const cached = playlistUrl ? prefs.cachedVideos(playlistUrl) : null;
-      if (cached) {
+      if (cached && cached.length > 0) {
         const series = groupStories(cached).find(
           (item): item is SeriesStory =>
             item.kind === 'series' && item.parts.some((p) => p.video.id === video.id),
@@ -616,7 +647,7 @@ export const App: React.FC = () => {
             return {
               id: p.video.id,
               title: p.video.title,
-              channel: ep?.channel || p.video.uploader || channelById(activeChannel).title,
+              channel: ep?.channel || p.video.uploader || channelById(fallbackChannel).title,
               playlist: ep?.playlist ?? playlist?.name ?? null,
               playlistUrl: ep?.playlistUrl ?? playlistUrl,
               durationSec: ep?.durationSec || p.video.durationSec,
@@ -631,7 +662,7 @@ export const App: React.FC = () => {
         {
           id: video.id,
           title: ep?.title || video.title,
-          channel: ep?.channel || video.uploader || channelById(activeChannel).title,
+          channel: ep?.channel || video.uploader || channelById(fallbackChannel).title,
           playlist: ep?.playlist ?? playlist?.name ?? null,
           playlistUrl: ep?.playlistUrl ?? playlistUrl,
           durationSec: ep?.durationSec || video.durationSec,
@@ -640,16 +671,17 @@ export const App: React.FC = () => {
         },
       ];
     },
-    [activeChannel, libraryById],
+    [libraryById],
   );
 
   const handlePlayVideo = useCallback(
     (video: VideoStub, playlist: PlaylistStub) => {
-      const queue = buildQueueForVideo(video, playlist);
-      engine.playQueue(queue, video.id);
+      const ch = collection?.playlist.channel ?? ChannelId.SHORT;
+      const q = buildQueueForVideo(video, playlist, ch);
+      engine.playQueue(q, video.id);
       setShowPlayer(true);
     },
-    [buildQueueForVideo, engine],
+    [buildQueueForVideo, collection?.playlist.channel, engine],
   );
 
   const handlePlayEpisodeId = useCallback(
@@ -667,8 +699,8 @@ export const App: React.FC = () => {
       const fakePl = ep.playlistUrl
         ? { url: ep.playlistUrl, name: ep.playlist || '', count: 0, thumb: ep.thumb }
         : null;
-      const queue = buildQueueForVideo(asVideo, fakePl);
-      engine.playQueue(queue, id);
+      const q = buildQueueForVideo(asVideo, fakePl, ChannelId.SHORT);
+      engine.playQueue(q, id);
       setShowPlayer(true);
     },
     [buildQueueForVideo, engine, libraryById],
@@ -677,7 +709,7 @@ export const App: React.FC = () => {
   // ---- Locate story key helper ----
   const storyKeyFor = useCallback((playlistUrl: string, videoId: string): string | null => {
     const cached = prefs.cachedVideos(playlistUrl);
-    if (!cached) return null;
+    if (!cached || cached.length === 0) return null;
     const series = groupStories(cached).find(
       (item): item is SeriesStory =>
         item.kind === 'series' && item.parts.some((p) => p.video.id === videoId),
@@ -694,19 +726,17 @@ export const App: React.FC = () => {
       const pl = list?.find((p) => p.url === cur.playlistUrl);
       if (pl) {
         const sKey = storyKeyFor(pl.url, cur.id);
-        setActiveChannel(ch.id);
-        setNavs((prev) => ({ ...prev, [ch.id]: { playlist: pl, storyKey: sKey } }));
-        if (!videosByUrl[pl.url]) {
-          const cached = prefs.cachedVideos(pl.url);
-          if (cached) {
-            setVideosByUrl((prev) => ({ ...prev, [pl.url]: { kind: 'ok', value: cached } }));
-          }
-        }
+        const tagged: TaggedPlaylist = {
+          ...pl,
+          channel: ch.id,
+          channelLabel: tagChannelLabel(ch.id),
+        };
+        void openPlaylist(tagged, sKey);
         setShowPlayer(false);
         return;
       }
     }
-  }, [engine.currentTrack, playlistsByCh, storyKeyFor, videosByUrl]);
+  }, [engine.currentTrack, openPlaylist, playlistsByCh, storyKeyFor]);
 
   // ---- GitHub App Updates ----
   const [updateState, setUpdateState] = useState<UpdateState>({ kind: 'idle' });
@@ -718,7 +748,6 @@ export const App: React.FC = () => {
       const rel = await checkLatestRelease();
       if (rel) {
         setUpdateState({ kind: 'available', info: rel });
-        setShowSettings(false);
         setShowUpdateOverlay(true);
       } else {
         setUpdateState({ kind: 'upToDate' });
@@ -735,8 +764,8 @@ export const App: React.FC = () => {
   const availableRelease: ReleaseInfo | null =
     showUpdateOverlay && updateState.kind === 'available' ? updateState.info : null;
 
-  // ---- Shared Row Environment ----
-  const rowEnv: RowEnv = useMemo(
+  // ---- Shared Collection Environment ----
+  const collectionEnv: CollectionEnv = useMemo(
     () => ({
       downloads,
       libraryById,
@@ -763,27 +792,21 @@ export const App: React.FC = () => {
     ],
   );
 
-  // Determine current browse view
-  const activePlaylist = currentNav.playlist;
-  const activePlaylistVideos = activePlaylist ? videosByUrl[activePlaylist.url] : undefined;
-  const activeSeries: SeriesStory | null = useMemo(() => {
-    if (!currentNav.storyKey || activePlaylistVideos?.kind !== 'ok') return null;
-    return (
-      groupStories(activePlaylistVideos.value).find(
-        (item): item is SeriesStory =>
-          item.kind === 'series' && item.key === currentNav.storyKey,
-      ) ?? null
-    );
-  }, [activePlaylistVideos, currentNav.storyKey]);
-
   const downloadsBytes = useMemo(
     () => library.reduce((sum, ep) => sum + (ep.audioSize || 0), 0),
     [library],
   );
 
+  const anyPlaylistRefreshing = plRefreshing[ChannelId.SHORT] || plRefreshing[ChannelId.LONG];
+  const anyPlaylistLoading =
+    playlistsByCh[ChannelId.SHORT].kind === 'loading' ||
+    playlistsByCh[ChannelId.LONG].kind === 'loading';
+
+  const hasMiniPlayer = Boolean(engine.currentTrack);
+
   return (
     <div
-      className="h-screen w-screen overflow-hidden flex flex-col"
+      className="h-screen w-screen overflow-hidden flex"
       style={{
         ...rootThemeStyle,
         backgroundColor: 'var(--md-background)',
@@ -797,86 +820,125 @@ export const App: React.FC = () => {
         className="fixed -left-[9999px] -top-[9999px] w-[320px] h-[180px] pointer-events-none opacity-0"
       />
 
-      {/* Browse canvas (re-tinted when inside a playlist with artwork colours enabled) */}
-      <div
-        className="flex-1 min-h-0 flex flex-col"
-        style={browseThemeStyle ? { ...browseThemeStyle, backgroundColor: 'var(--md-surface)', color: 'var(--md-on-surface)' } : undefined}
-      >
-        {activePlaylist && currentNav.storyKey && activeSeries ? (
-          <StoryScreen
-            playlist={activePlaylist}
-            series={activeSeries}
-            refreshing={Boolean(vidRefreshing[activePlaylist.url])}
-            env={rowEnv}
-            onBack={() =>
-              setNavs((prev) => ({
-                ...prev,
-                [activeChannel]: { playlist: activePlaylist, storyKey: null },
-              }))
-            }
-            onRefresh={() => void refreshPlaylist(activePlaylist)}
-            onDownloadAll={queueDownloadAll}
-            onDownload={queueDownload}
-            onPlay={handlePlayVideo}
-            onDelete={(ep) => void deleteEpisode(ep)}
-          />
-        ) : activePlaylist ? (
-          <PlaylistScreen
-            playlist={activePlaylist}
-            state={activePlaylistVideos || { kind: 'loading' }}
-            refreshing={Boolean(vidRefreshing[activePlaylist.url])}
-            env={rowEnv}
-            onBack={() =>
-              setNavs((prev) => ({
-                ...prev,
-                [activeChannel]: { playlist: null, storyKey: null },
-              }))
-            }
-            onRefresh={() => void refreshPlaylist(activePlaylist)}
-            onDownloadAll={queueDownloadAll}
-            onDownload={queueDownload}
-            onOpenStory={(storyKey) =>
-              setNavs((prev) => ({
-                ...prev,
-                [activeChannel]: { playlist: activePlaylist, storyKey },
-              }))
-            }
-            onPlay={handlePlayVideo}
-            onDelete={(ep) => void deleteEpisode(ep)}
-          />
-        ) : (
-          <HomeScreen
-            channel={activeChannel}
-            greeting={greeting}
-            state={playlistsByCh[activeChannel]}
-            refreshing={plRefreshing[activeChannel]}
-            library={library}
-            env={rowEnv}
-            getLastPlayed={(id) => prefs.getLastPlayed(id)}
-            onRefresh={() => void refreshPlaylists(activeChannel)}
-            onOpenSettings={() => setShowSettings(true)}
-            onOpenPlaylist={(p) => void openPlaylist(p)}
-            onPlayEpisodeId={handlePlayEpisodeId}
-            onOpenEpisodeLocation={(ep, pl) => {
-              const sKey = storyKeyFor(pl.url, ep.id);
-              void openPlaylist(pl).then(() => {
-                if (sKey) {
-                  setNavs((prev) => ({
-                    ...prev,
-                    [activeChannel]: { playlist: pl, storyKey: sKey },
-                  }));
-                }
-              });
-            }}
-          />
-        )}
-      </div>
+      {/* Desktop Expressive Navigation Rail */}
+      <DesktopNavRail
+        route={route}
+        onSelect={selectRoute}
+        isDark={isDark}
+        onToggleTheme={() => setThemeMode(isDark ? 1 : 2)}
+      />
 
-      {/* Bottom Dock: Floating MiniPlayer + Material 3 NavigationBar */}
-      <div className="shrink-0 relative z-30" style={{ backgroundColor: 'var(--md-surface-container)' }}>
-        {engine.currentTrack && (
-          <div style={{ backgroundColor: 'var(--md-background)' }}>
-            <MiniPlayer
+      {/* Main Content Stage */}
+      <div
+        className="flex-1 min-w-0 min-h-0 flex flex-col relative"
+        style={
+          collectionThemeStyle
+            ? {
+                ...collectionThemeStyle,
+                backgroundColor: 'var(--md-surface)',
+                color: 'var(--md-on-surface)',
+              }
+            : undefined
+        }
+      >
+        {/* Active Scrollable Route */}
+        <main className="flex-1 min-h-0 flex flex-col">
+          {collection ? (
+            <CollectionView
+              playlist={collection.playlist}
+              state={videosByUrl[collection.playlist.url] || { kind: 'loading' }}
+              seriesKey={collection.seriesKey}
+              refreshing={Boolean(vidRefreshing[collection.playlist.url])}
+              env={collectionEnv}
+              onBack={() => {
+                if (collection.seriesKey) {
+                  setCollection({ playlist: collection.playlist, seriesKey: null });
+                } else {
+                  setCollection(null);
+                }
+              }}
+              onRefresh={() => void refreshPlaylist(collection.playlist)}
+              onOpenSeries={(seriesKey) =>
+                setCollection({ playlist: collection.playlist, seriesKey })
+              }
+              onDownloadAll={queueDownloadAll}
+              onDownload={queueDownload}
+              onPlay={handlePlayVideo}
+              onDelete={(ep) => void deleteEpisode(ep)}
+            />
+          ) : route === 'discover' ? (
+            <DiscoverView
+              greeting={greeting}
+              channelFilter={channelFilter}
+              onChannelFilter={setChannelFilter}
+              shortState={playlistsByCh[ChannelId.SHORT]}
+              longState={playlistsByCh[ChannelId.LONG]}
+              refreshing={anyPlaylistRefreshing}
+              library={library}
+              thumbUrls={thumbUrls}
+              playingId={engine.ui.id}
+              isPlaying={engine.ui.playing}
+              positionMs={engine.ui.positionMs}
+              getSavedPosition={(id) => prefs.getPosition(id)}
+              getLastPlayed={(id) => prefs.getLastPlayed(id)}
+              onRefresh={() => void refreshVisibleChannels()}
+              onOpenPlaylist={(p) => void openPlaylist(p, null)}
+              onPlayEpisodeId={handlePlayEpisodeId}
+            />
+          ) : route === 'writers' ? (
+            <WritersView
+              playlists={allTaggedPlaylists}
+              loading={anyPlaylistLoading}
+              onOpenPlaylist={(p) => void openPlaylist(p, null)}
+            />
+          ) : route === 'library' ? (
+            <LibraryView
+              library={library}
+              thumbUrls={thumbUrls}
+              playingId={engine.ui.id}
+              isPlaying={engine.ui.playing}
+              positionMs={engine.ui.positionMs}
+              getSavedPosition={(id) => prefs.getPosition(id)}
+              isCompleted={(id) => prefs.isCompleted(id)}
+              onPlay={handlePlayEpisodeId}
+              onDelete={(ep) => void deleteEpisode(ep)}
+              onBrowseDiscover={() => selectRoute('discover')}
+            />
+          ) : (
+            <SettingsPage
+              themeMode={themeMode}
+              setThemeMode={setThemeMode}
+              artworkColors={artworkColors}
+              setArtworkColors={setArtworkColors}
+              compact={compact}
+              setCompact={setCompact}
+              episodeCount={library.length}
+              downloadsBytes={downloadsBytes}
+              cacheBytes={prefs.browseCacheBytes()}
+              updateState={updateState}
+              onCheckUpdates={() => void checkUpdates()}
+              onViewUpdate={() => setShowUpdateOverlay(true)}
+              onDeleteAllDownloads={() => void deleteAllDownloads()}
+              onClearCache={() => {
+                prefs.clearBrowseCache();
+                showToast('Browse cache cleared');
+              }}
+            />
+          )}
+        </main>
+
+        {/* Bottom Dock: Expressive Mini Player + Mobile Floating Navigation Toolbar */}
+        <div
+          className={`shrink-0 px-3 sm:px-6 flex flex-col gap-2.5 z-30 ${
+            hasMiniPlayer ? 'pt-2 pb-3 lg:pb-4' : 'pb-3 lg:pb-0'
+          }`}
+          style={{
+            background:
+              'linear-gradient(to top, var(--md-background) 65%, transparent)',
+          }}
+        >
+          {engine.currentTrack && (
+            <ExpressiveMiniPlayer
               title={displayTitle(engine.currentTrack.title)}
               subtitle={storyByline(
                 engine.currentTrack.title,
@@ -887,74 +949,25 @@ export const App: React.FC = () => {
               localThumbUrl={thumbUrls[engine.currentTrack.id]}
               playing={engine.ui.playing}
               buffering={engine.ui.buffering}
+              hasNext={engine.ui.hasNext}
               positionMs={engine.ui.positionMs}
               durationMs={engine.ui.durationMs}
               onToggle={engine.toggle}
+              onNext={engine.next}
               onOpen={() => setShowPlayer(true)}
             />
-          </div>
-        )}
-
-        <nav
-          className="h-16 flex items-center justify-center gap-8 sm:gap-16 px-4"
-          style={{
-            backgroundColor: 'var(--md-surface-container)',
-            borderTop: '1px solid var(--md-outline-variant)',
-          }}
-          aria-label="Channels"
-        >
-          {CHANNELS.map((ch) => {
-            const selected = activeChannel === ch.id;
-            const Icon = ch.id === ChannelId.SHORT ? Zap : BookOpen;
-            return (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => {
-                  if (selected) {
-                    setNavs((prev) => ({
-                      ...prev,
-                      [ch.id]: { playlist: null, storyKey: null },
-                    }));
-                  } else {
-                    setActiveChannel(ch.id);
-                  }
-                }}
-                className="flex flex-col items-center justify-center gap-1 min-w-[72px] cursor-pointer"
-                aria-current={selected ? 'page' : undefined}
-              >
-                <span
-                  className="inline-flex items-center justify-center w-14 h-8 rounded-full transition-colors"
-                  style={{
-                    backgroundColor: selected ? 'var(--md-secondary-container)' : 'transparent',
-                    color: selected ? 'var(--md-on-secondary-container)' : 'var(--md-on-surface-variant)',
-                  }}
-                >
-                  <Icon className={`w-5 h-5 ${selected ? 'fill-current' : ''}`} />
-                </span>
-                <span
-                  className="text-xs font-medium leading-none"
-                  style={{
-                    color: selected ? 'var(--md-on-surface)' : 'var(--md-on-surface-variant)',
-                  }}
-                >
-                  {ch.tabLabel}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+          )}
+          <MobileFloatingNav route={route} onSelect={selectRoute} />
+        </div>
       </div>
 
-      {/* Full-Screen Player Overlay */}
+      {/* Full-Screen Split-Stage Expressive Player */}
       {showPlayer && engine.currentTrack && (
-        <PlayerScreen
-          id={engine.currentTrack.id}
-          title={engine.currentTrack.title}
-          playlist={engine.currentTrack.playlist}
-          channel={engine.currentTrack.channel}
-          thumb={engine.currentTrack.thumb}
+        <ExpressivePlayer
+          track={engine.currentTrack}
+          queue={engine.queue}
           localThumbUrl={thumbUrls[engine.currentTrack.id]}
+          thumbUrls={thumbUrls}
           playing={engine.ui.playing}
           buffering={engine.ui.buffering}
           positionMs={engine.ui.positionMs}
@@ -974,34 +987,9 @@ export const App: React.FC = () => {
           onPrev={engine.prev}
           onNext={engine.next}
           onSpeed={engine.setSpeed}
+          onJumpQueue={(id) => engine.playQueue(engine.queue, id)}
         />
       )}
-
-      {/* Settings Dialog */}
-      <SettingsDialog
-        open={showSettings}
-        onClose={() => setShowSettings(false)}
-        themeMode={themeMode}
-        setThemeMode={setThemeMode}
-        artworkColors={artworkColors}
-        setArtworkColors={setArtworkColors}
-        compact={compact}
-        setCompact={setCompact}
-        episodeCount={library.length}
-        downloadsBytes={downloadsBytes}
-        cacheBytes={prefs.browseCacheBytes()}
-        updateState={updateState}
-        onCheckUpdates={() => void checkUpdates()}
-        onViewUpdate={() => {
-          setShowSettings(false);
-          setShowUpdateOverlay(true);
-        }}
-        onDeleteAllDownloads={() => void deleteAllDownloads()}
-        onClearCache={() => {
-          prefs.clearBrowseCache();
-          showToast('Cache cleared');
-        }}
-      />
 
       {/* GitHub Update Overlay */}
       <UpdateOverlay
@@ -1014,7 +1002,7 @@ export const App: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[70] px-5 py-3 rounded-xl text-sm font-medium shadow-lg whitespace-nowrap"
+          className="fixed bottom-28 lg:bottom-24 left-1/2 -translate-x-1/2 z-[70] px-5 py-3 rounded-2xl text-sm font-medium shadow-lg whitespace-nowrap m3-pop-in"
           style={{
             backgroundColor: 'var(--md-on-surface)',
             color: 'var(--md-surface)',
@@ -1026,4 +1014,5 @@ export const App: React.FC = () => {
     </div>
   );
 };
+
 export default App;

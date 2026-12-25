@@ -9,7 +9,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_PAGES = 15;
-const UPDATE_REPO = 'mustarikul/golpokothon';
+const UPDATE_REPO = 'mustarikul/Golpokothon-V2';
 
 const WEB_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -180,7 +180,9 @@ function parseCountText(txt: string): number {
 function findContinuationToken(items: any[]): string | null {
   for (const item of items) {
     const token =
-      item?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+      item?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token ||
+      item?.continuationItemViewModel?.continuationCommand?.innertubeCommand?.continuationCommand
+        ?.token;
     if (typeof token === 'string' && token.length > 0) return token;
   }
   return null;
@@ -260,22 +262,64 @@ function parsePlaylistItem(item: any): PlaylistStub | null {
 
 function parseVideoItem(item: any): VideoStub | null {
   const vr = item?.playlistVideoRenderer;
-  if (!vr?.videoId) return null;
-  const id: string = vr.videoId;
-  const title = textOf(vr.title).trim();
-  if (!title) return null;
-  const durationSec =
-    Number.parseInt(String(vr.lengthSeconds ?? '0'), 10) ||
-    parseDurationText(textOf(vr.lengthText));
-  const uploader = textOf(vr.shortBylineText).trim();
-  return {
-    id,
-    url: `https://www.youtube.com/watch?v=${id}`,
-    title,
-    durationSec,
-    thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
-    uploader,
-  };
+  if (vr?.videoId) {
+    const id: string = vr.videoId;
+    const title = textOf(vr.title).trim();
+    if (!title) return null;
+    const durationSec =
+      Number.parseInt(String(vr.lengthSeconds ?? '0'), 10) ||
+      parseDurationText(textOf(vr.lengthText));
+    const uploader = textOf(vr.shortBylineText).trim();
+    return {
+      id,
+      url: `https://www.youtube.com/watch?v=${id}`,
+      title,
+      durationSec,
+      thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+      uploader,
+    };
+  }
+
+  // Modern lockupViewModel (YouTube playlist pages)
+  const lv = item?.lockupViewModel || (item?.contentId && item?.contentType ? item : null);
+  if (
+    lv?.contentId &&
+    (lv.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' ||
+      (!lv.contentType && /^[\w-]{11}$/.test(lv.contentId)))
+  ) {
+    const id: string = lv.contentId;
+    const lm = lv.metadata?.lockupMetadataViewModel;
+    const title = textOf(lm?.title).trim();
+    if (!title) return null;
+
+    let durationSec = 0;
+    const overlays: any[] = lv.contentImage?.thumbnailViewModel?.overlays || [];
+    for (const ov of overlays) {
+      const badges: any[] = ov?.thumbnailBottomOverlayViewModel?.badges || [];
+      for (const b of badges) {
+        const txt = b?.thumbnailBadgeViewModel?.text;
+        if (typeof txt === 'string' && /\d+:\d+/.test(txt)) {
+          durationSec = parseDurationText(txt);
+          break;
+        }
+      }
+      if (durationSec > 0) break;
+    }
+
+    const rows: any[] = lm?.metadata?.contentMetadataViewModel?.metadataRows || [];
+    const uploader = textOf(rows[0]?.metadataParts?.[0]?.text).trim();
+
+    return {
+      id,
+      url: `https://www.youtube.com/watch?v=${id}`,
+      title,
+      durationSec,
+      thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+      uploader,
+    };
+  }
+
+  return null;
 }
 
 async function fetchBrowseContinuation(
@@ -526,9 +570,24 @@ async function createServer() {
 
       const lists = walkCollect(
         initialData,
-        (o) => Array.isArray(o?.contents) && o.contents.some((c: any) => c?.playlistVideoRenderer),
+        (o) =>
+          Array.isArray(o?.contents) &&
+          o.contents.some(
+            (c: any) =>
+              c?.playlistVideoRenderer ||
+              c?.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO',
+          ),
       );
-      let rawItems: any[] = lists.length > 0 ? lists[0].contents : [];
+      let rawItems: any[] =
+        lists.length > 0
+          ? lists.flatMap((l: any) => l.contents)
+          : walkCollect(
+              initialData,
+              (o) =>
+                Boolean(o?.playlistVideoRenderer) ||
+                o?.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' ||
+                Boolean(o?.continuationItemRenderer || o?.continuationItemViewModel),
+            );
 
       const map = new Map<string, VideoStub>();
       const pushVideos = (items: any[]) => {
@@ -572,6 +631,10 @@ async function createServer() {
       }
       const html = await r.text();
       if (!html.includes('"videoDetails"')) {
+        res.json({ hasBengali: null });
+        return;
+      }
+      if (html.includes('"LOGIN_REQUIRED"') || /not a bot/i.test(html)) {
         res.json({ hasBengali: null });
         return;
       }
@@ -810,7 +873,7 @@ async function createServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

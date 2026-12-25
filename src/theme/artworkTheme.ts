@@ -9,18 +9,20 @@ import {
 import type React from 'react';
 import { prefs, thumbProxyUrl } from '../data/api-bridge';
 
-const DEFAULT_SEED = argbFromHex('#3F4F9E');
+const DEFAULT_SEED = argbFromHex('#3B4FB8');
 
 export function buildM3CssVars(seedArgb: number, isDark: boolean): React.CSSProperties {
   const theme = themeFromSourceColor(seedArgb);
   const scheme = isDark ? theme.schemes.dark : theme.schemes.light;
   const n = theme.palettes.neutral;
 
-  const surfaceDim = hexFromArgb(isDark ? n.tone(6) : n.tone(87));
-  const surfaceContainerLow = hexFromArgb(isDark ? n.tone(10) : n.tone(96));
+  const surfaceDim = hexFromArgb(isDark ? n.tone(5) : n.tone(86));
+  const surfaceBright = hexFromArgb(isDark ? n.tone(24) : n.tone(100));
+  const surfaceContainerLowest = hexFromArgb(isDark ? n.tone(4) : n.tone(100));
+  const surfaceContainerLow = hexFromArgb(isDark ? n.tone(9) : n.tone(96));
   const surfaceContainer = hexFromArgb(isDark ? n.tone(12) : n.tone(94));
-  const surfaceContainerHigh = hexFromArgb(isDark ? n.tone(17) : n.tone(92));
-  const surfaceContainerHighest = hexFromArgb(isDark ? n.tone(22) : n.tone(90));
+  const surfaceContainerHigh = hexFromArgb(isDark ? n.tone(16) : n.tone(91));
+  const surfaceContainerHighest = hexFromArgb(isDark ? n.tone(21) : n.tone(88));
 
   return {
     '--md-primary': hexFromArgb(scheme.primary),
@@ -40,13 +42,15 @@ export function buildM3CssVars(seedArgb: number, isDark: boolean): React.CSSProp
     '--md-error-container': hexFromArgb(scheme.errorContainer),
     '--md-on-error-container': hexFromArgb(scheme.onErrorContainer),
     '--md-surface': hexFromArgb(scheme.surface),
-    '--md-on-surface': hexFromArgb(scheme.onSurface),
-    '--md-on-surface-variant': hexFromArgb(scheme.onSurfaceVariant),
     '--md-surface-dim': surfaceDim,
+    '--md-surface-bright': surfaceBright,
+    '--md-surface-container-lowest': surfaceContainerLowest,
     '--md-surface-container-low': surfaceContainerLow,
     '--md-surface-container': surfaceContainer,
     '--md-surface-container-high': surfaceContainerHigh,
     '--md-surface-container-highest': surfaceContainerHighest,
+    '--md-on-surface': hexFromArgb(scheme.onSurface),
+    '--md-on-surface-variant': hexFromArgb(scheme.onSurfaceVariant),
     '--md-outline': hexFromArgb(scheme.outline),
     '--md-outline-variant': hexFromArgb(scheme.outlineVariant),
     '--md-background': hexFromArgb(scheme.background),
@@ -114,27 +118,5 @@ export async function extractSeedForArtwork(
     memCache.set(key, null);
     prefs.setSeed(key, null);
     return null;
-  }
-}
-
-/** Opaque color mix between surface and onSurface (prevents Bengali conjunct double-draw artifacts). */
-export function opaqueBlend(surfaceHex: string, onHex: string, weightOn: number): string {
-  const parse = (hex: string) => {
-    const c = hex.replace('#', '');
-    return [
-      Number.parseInt(c.slice(0, 2), 16),
-      Number.parseInt(c.slice(2, 4), 16),
-      Number.parseInt(c.slice(4, 6), 16),
-    ];
-  };
-  try {
-    const s = parse(surfaceHex);
-    const o = parse(onHex);
-    const r = Math.round(s[0] + (o[0] - s[0]) * weightOn);
-    const g = Math.round(s[1] + (o[1] - s[1]) * weightOn);
-    const b = Math.round(s[2] + (o[2] - s[2]) * weightOn);
-    return `rgb(${r}, ${g}, ${b})`;
-  } catch {
-    return onHex;
   }
 }

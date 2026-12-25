@@ -66,7 +66,7 @@ export type UpdateState =
   | { kind: 'failed'; info: ReleaseInfo | null; message: string };
 
 export const APP_VERSION = '0.12.3';
-export const UPDATE_REPO = 'mustarikul/golpokothon';
+export const UPDATE_REPO = 'mustarikul/Golpokothon-V2';
 export const AI_CAPTION_LANG = 'bn (AI)';
 
 export function isAiCaption(lang: string | null | undefined): boolean {
