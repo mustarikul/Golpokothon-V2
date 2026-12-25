@@ -63,7 +63,17 @@ export const Pixel8aFrame: React.FC<{
   if (!isWideHost) {
     return (
       <PhoneModeProvider value={true}>
-        <div className="h-[100dvh] w-screen overflow-hidden relative flex flex-col">
+        <div
+          className="h-[100dvh] w-screen overflow-hidden relative flex flex-col"
+          style={{
+            paddingTop: 'env(safe-area-inset-top)',
+            paddingBottom: 'env(safe-area-inset-bottom)',
+            paddingLeft: 'env(safe-area-inset-left)',
+            paddingRight: 'env(safe-area-inset-right)',
+            backgroundColor: 'var(--md-background)',
+            color: 'var(--md-on-background)',
+          }}
+        >
           {children}
         </div>
       </PhoneModeProvider>

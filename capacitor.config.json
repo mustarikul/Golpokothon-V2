@@ -1,0 +1,12 @@
+{
+  "appId": "app.gollokothon",
+  "appName": "Golpokothon",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#111118",
+    "allowMixedContent": false
+  }
+}

@@ -1,0 +1,145 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm install
+
+      - name: Build web app bundle
+        run: npm run build
+
+      - name: Install Capacitor 7 CLI and Android platform
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+      - name: Generate Android project with Capacitor
+        run: npx cap add android
+
+      - name: Configure Android project metadata and WebView
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          const version = fs.readFileSync('VERSION', 'utf8').trim() || '0.12.3';
+          const runNumber = Number.parseInt(process.env.RUN_NUMBER || '1', 10) || 1;
+
+          // 1. Patch versionCode and versionName in android/app/build.gradle
+          const appGradlePath = path.join('android', 'app', 'build.gradle');
+          let appGradle = fs.readFileSync(appGradlePath, 'utf8');
+          appGradle = appGradle
+            .replace(/versionCode\s+\d+/, `versionCode ${runNumber}`)
+            .replace(/versionName\s+"[^"]*"/, `versionName "${version}"`);
+          fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+
+          // 2. Match original app minSdkVersion (26)
+          const varsPath = path.join('android', 'variables.gradle');
+          if (fs.existsSync(varsPath)) {
+            let vars = fs.readFileSync(varsPath, 'utf8');
+            vars = vars.replace(/minSdkVersion\s*=\s*\d+/, 'minSdkVersion = 26');
+            fs.writeFileSync(varsPath, vars, 'utf8');
+          }
+
+          // 3. Ensure INTERNET permission is declared
+          const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+          if (fs.existsSync(manifestPath)) {
+            let manifest = fs.readFileSync(manifestPath, 'utf8');
+            if (!manifest.includes('android.permission.INTERNET')) {
+              manifest = manifest.replace(
+                '</manifest>',
+                '    <uses-permission android:name="android.permission.INTERNET" />\n</manifest>\n'
+              );
+            }
+            fs.writeFileSync(manifestPath, manifest, 'utf8');
+          }
+
+          // 4. Patch MainActivity.java so WebView allows immediate playback and matches dark surface background
+          const mainActivityPath = path.join(
+            'android', 'app', 'src', 'main', 'java', 'app', 'gollokothon', 'MainActivity.java'
+          );
+          if (fs.existsSync(mainActivityPath)) {
+            const javaSource = `package app.gollokothon;
+
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+              }
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      WebView webView = getBridge().getWebView();
+                      webView.setBackgroundColor(Color.parseColor("#111118"));
+                      WebSettings settings = webView.getSettings();
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+                      settings.setDomStorageEnabled(true);
+                  }
+              }
+          }
+          `;
+            fs.writeFileSync(mainActivityPath, javaSource, 'utf8');
+          }
+
+          console.log(`Configured Golpokothon Android v${version} (build ${runNumber})`);
+          EOF
+
+      - name: Sync web bundle into Android project
+        run: npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Golpokothon-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

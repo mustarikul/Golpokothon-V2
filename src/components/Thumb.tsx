@@ -17,12 +17,16 @@ export const Thumb: React.FC<ThumbProps> = ({
   roundedClass = 'rounded-2xl',
   localObjectUrl = null,
 }) => {
+  const proxied = localObjectUrl || thumbProxyUrl(src) || null;
+  const [attemptDirect, setAttemptDirect] = useState(false);
   const [failed, setFailed] = useState(false);
-  const resolved = localObjectUrl || thumbProxyUrl(src) || null;
+
+  const activeUrl = attemptDirect ? src || null : proxied;
 
   useEffect(() => {
+    setAttemptDirect(false);
     setFailed(false);
-  }, [resolved]);
+  }, [proxied, src]);
 
   return (
     <div
@@ -33,13 +37,19 @@ export const Thumb: React.FC<ThumbProps> = ({
         color: 'var(--md-on-surface-variant)',
       }}
     >
-      {resolved && !failed ? (
+      {activeUrl && !failed ? (
         <img
-          src={resolved}
+          src={activeUrl}
           alt={alt}
           loading="lazy"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={() => {
+            if (!attemptDirect && src && proxied !== src) {
+              setAttemptDirect(true);
+            } else {
+              setFailed(true);
+            }
+          }}
           className="w-full h-full object-cover"
         />
       ) : (

@@ -1,6 +1,6 @@
 import type { PlaylistStub, ReleaseInfo, VideoStub } from './models';
 import { ChannelId } from './channels';
-import { APP_VERSION } from './models';
+import { APP_VERSION, UPDATE_REPO } from './models';
 
 export function fmtTime(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -30,9 +30,18 @@ export function usableSaved(savedMs: number, durationSec: number): number {
   return savedMs > 5000 && savedMs < durationSec * 1000 - 10_000 ? savedMs : 0;
 }
 
+export function isNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  if (cap?.isNativePlatform?.()) return true;
+  // Capacitor Android serves bundled assets from https://localhost (no port)
+  return window.location.protocol === 'https:' && window.location.hostname === 'localhost' && window.location.port === '';
+}
+
 export function thumbProxyUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   if (url.startsWith('blob:') || url.startsWith('data:')) return url;
+  if (isNativeApp()) return url;
   return `/api/thumb?url=${encodeURIComponent(url)}`;
 }
 
@@ -106,8 +115,23 @@ function isNewerVersion(remote: string, local: string): boolean {
 }
 
 export async function checkLatestRelease(): Promise<ReleaseInfo | null> {
-  const data = await fetchJson<{ release: any }>('/api/updates');
-  const rel = data.release;
+  let rel: any = null;
+  if (!isNativeApp()) {
+    try {
+      const data = await fetchJson<{ release: any }>('/api/updates');
+      rel = data.release;
+    } catch {
+      rel = null;
+    }
+  }
+  if (!rel) {
+    const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+    rel = await res.json();
+  }
   if (!rel || !rel.tag_name) return null;
   if (!isNewerVersion(String(rel.tag_name), APP_VERSION)) return null;
   const assets: any[] = Array.isArray(rel.assets) ? rel.assets : [];
