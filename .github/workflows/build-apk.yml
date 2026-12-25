@@ -95,7 +95,7 @@ jobs:
 
           if (!appGradle.includes('NewPipeExtractor')) {
             const depsBlock = [
-              "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'",
+              "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.0.4'",
               "    implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.26.0'",
               "    implementation 'com.squareup.okhttp3:okhttp:4.12.0'",
             ].join('\n');
@@ -138,6 +138,14 @@ jobs:
               pg += '\n# NewPipeExtractor / Rhino rules\n-keep class org.mozilla.javascript.** { *; }\n-keep class org.mozilla.classfile.ClassFileWriter\n-dontwarn org.mozilla.javascript.tools.**\n';
               fs.writeFileSync(proguardPath, pg, 'utf8');
             }
+          }
+
+          // 1d. Avoid AGP 8.7.2 DexingNoClasspathTransform bug on :capacitor-android when core library desugaring is enabled
+          const gradlePropsPath = path.join('android', 'gradle.properties');
+          let gradleProps = fs.existsSync(gradlePropsPath) ? fs.readFileSync(gradlePropsPath, 'utf8') : '';
+          if (!gradleProps.includes('android.useFullClasspathForDexingTransform')) {
+            gradleProps = `${gradleProps.trimEnd()}\nandroid.useFullClasspathForDexingTransform=true\n`;
+            fs.writeFileSync(gradlePropsPath, gradleProps, 'utf8');
           }
 
           // 2. Match original app minSdkVersion (26)
