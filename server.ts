@@ -698,16 +698,27 @@ async function createServer() {
 
       const pick = pickBengaliTrack(tracks);
       if (pick?.baseUrl) {
-        const vttUrl = /fmt=[^&]*/.test(pick.baseUrl)
-          ? pick.baseUrl.replace(/fmt=[^&]*/, 'fmt=vtt')
-          : `${pick.baseUrl}&fmt=vtt`;
-        const subRes = await fetch(vttUrl, { headers: { 'User-Agent': ua } });
-        if (subRes.ok) {
-          const vtt = await subRes.text();
-          if (vtt.trim().length > 0) {
-            const lang = pick.languageCode + (pick.kind === 'asr' ? ' (auto)' : '');
-            res.json({ vtt, lang, hasBengali: true, source: 'youtube' });
-            return;
+        const replaceFmt = (fmt: string) =>
+          /fmt=[^&]*/.test(pick.baseUrl)
+            ? pick.baseUrl.replace(/fmt=[^&]*/, `fmt=${fmt}`)
+            : `${pick.baseUrl}${pick.baseUrl.includes('?') ? '&' : '?'}fmt=${fmt}`;
+
+        const candidates = [replaceFmt('vtt'), replaceFmt('srv1'), replaceFmt('json3'), pick.baseUrl];
+        for (const subUrl of candidates) {
+          const subRes = await fetch(subUrl, {
+            headers: {
+              'User-Agent': ua,
+              'Accept-Language': 'en-US,en;q=0.9',
+              Cookie: 'SOCS=CAI; CONSENT=YES+1',
+            },
+          });
+          if (subRes.ok) {
+            const body = await subRes.text();
+            if (body.trim().length > 0) {
+              const lang = pick.languageCode + (pick.kind === 'asr' ? ' (auto)' : '');
+              res.json({ vtt: body, lang, hasBengali: true, source: 'youtube' });
+              return;
+            }
           }
         }
       }

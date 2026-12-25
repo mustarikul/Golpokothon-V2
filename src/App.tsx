@@ -142,8 +142,48 @@ export const App: React.FC = () => {
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
   const [collection, setCollection] = useState<ActiveCollection | null>(null);
   const [showPlayer, setShowPlayer] = useState(false);
+  const [playerClosing, setPlayerClosing] = useState(false);
+  const [playerAnchorRect, setPlayerAnchorRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    hostWidth?: number;
+    hostHeight?: number;
+  } | null>(null);
   const [routeStack, setRouteStack] = useState<AppRoute[]>([]);
   const playerBackRef = useRef<(() => boolean) | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const miniPlayerRef = useRef<HTMLDivElement | null>(null);
+
+  const measureMiniAnchor = useCallback(() => {
+    const mini = miniPlayerRef.current;
+    const stage = stageRef.current;
+    if (!mini || !stage) return null;
+    const mRect = mini.getBoundingClientRect();
+    const sRect = stage.getBoundingClientRect();
+    if (mRect.width <= 0 || mRect.height <= 0) return null;
+    return {
+      left: mRect.left - sRect.left,
+      top: mRect.top - sRect.top,
+      width: mRect.width,
+      height: mRect.height,
+      hostWidth: sRect.width,
+      hostHeight: sRect.height,
+    };
+  }, []);
+
+  const openPlayer = useCallback(() => {
+    setPlayerAnchorRect(measureMiniAnchor());
+    setPlayerClosing(false);
+    setShowPlayer(true);
+  }, [measureMiniAnchor]);
+
+  const closePlayer = useCallback(() => {
+    if (!showPlayer) return;
+    setPlayerAnchorRect(measureMiniAnchor());
+    setPlayerClosing(true);
+  }, [measureMiniAnchor, showPlayer]);
 
   const selectRoute = useCallback(
     (next: AppRoute) => {
@@ -827,9 +867,9 @@ export const App: React.FC = () => {
       const ch = collection?.playlist.channel ?? ChannelId.SHORT;
       const q = buildQueueForVideo(video, playlist, ch);
       engine.playQueue(q, video.id);
-      setShowPlayer(true);
+      openPlayer();
     },
-    [buildQueueForVideo, collection?.playlist.channel, engine],
+    [buildQueueForVideo, collection?.playlist.channel, engine, openPlayer],
   );
 
   const handlePlayEpisodeId = useCallback(
@@ -853,9 +893,9 @@ export const App: React.FC = () => {
         : null;
       const q = buildQueueForVideo(asVideo, fakePl, ChannelId.SHORT);
       engine.playQueue(q, id);
-      setShowPlayer(true);
+      openPlayer();
     },
-    [buildQueueForVideo, catalog, engine, history, libraryById],
+    [buildQueueForVideo, catalog, engine, history, libraryById, openPlayer],
   );
 
   const toggleCompleted = useCallback(
@@ -903,7 +943,7 @@ export const App: React.FC = () => {
       );
       if (match) {
         openGroup(match, storyKeyFor(cur.playlistUrl, cur.id));
-        setShowPlayer(false);
+        closePlayer();
         return;
       }
     }
@@ -919,11 +959,11 @@ export const App: React.FC = () => {
           channelLabel: tagChannelLabel(ch.id),
         };
         void openPlaylist(tagged, sKey);
-        setShowPlayer(false);
+        closePlayer();
         return;
       }
     }
-  }, [catalog, engine.currentTrack, openGroup, openPlaylist, playlistsByCh, storyKeyFor]);
+  }, [catalog, closePlayer, engine.currentTrack, openGroup, openPlaylist, playlistsByCh, storyKeyFor]);
 
   // ---- GitHub App Updates ----
   const [updateState, setUpdateState] = useState<UpdateState>({ kind: 'idle' });
@@ -962,9 +1002,12 @@ export const App: React.FC = () => {
       setShowUpdateOverlay(false);
       return true;
     }
-    if (showPlayer) {
+    if (showPlayer && !playerClosing) {
       haptics.tick();
-      setShowPlayer(false);
+      closePlayer();
+      return true;
+    }
+    if (showPlayer && playerClosing) {
       return true;
     }
     if (collection?.seriesKey) {
@@ -985,7 +1028,7 @@ export const App: React.FC = () => {
       return true;
     }
     return false;
-  }, [collection, route, routeStack, showPlayer, showUpdateOverlay]);
+  }, [closePlayer, collection, playerClosing, route, routeStack, showPlayer, showUpdateOverlay]);
 
   useEffect(() => {
     window.__gkHandleBack = () => (handleBackAction() ? 'handled' : 'exit');
@@ -1073,6 +1116,7 @@ export const App: React.FC = () => {
 
       <Pixel8aFrame isDark={isDark}>
         <div
+          ref={stageRef}
           className="h-full w-full overflow-hidden flex relative"
           style={{
             backgroundColor: 'var(--md-background)',
@@ -1206,6 +1250,8 @@ export const App: React.FC = () => {
             >
               {engine.currentTrack && (
                 <ExpressiveMiniPlayer
+                  containerRef={miniPlayerRef}
+                  hidden={showPlayer && !playerClosing}
                   title={displayTitle(engine.currentTrack.title)}
                   subtitle={storyByline(
                     engine.currentTrack.title,
@@ -1222,7 +1268,7 @@ export const App: React.FC = () => {
                   sleepLabel={sleepTimer.badgeLabel}
                   onToggle={engine.toggle}
                   onNext={engine.next}
-                  onOpen={() => setShowPlayer(true)}
+                  onOpen={openPlayer}
                 />
               )}
               <MobileFloatingNav route={route} onSelect={selectRoute} />
@@ -1248,7 +1294,13 @@ export const App: React.FC = () => {
               error={engine.ui.error}
               mode={engine.ui.mode}
               sleepTimer={sleepTimer}
-              onClose={() => setShowPlayer(false)}
+              anchorRect={playerAnchorRect}
+              isClosing={playerClosing}
+              onCloseComplete={() => {
+                setShowPlayer(false);
+                setPlayerClosing(false);
+              }}
+              onClose={closePlayer}
               onOpenLocation={openCurrentLocation}
               onToggle={engine.toggle}
               onSeek={engine.seekTo}

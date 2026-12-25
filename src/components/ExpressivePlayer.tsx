@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ExternalLink,
@@ -72,6 +72,16 @@ interface ExpressivePlayerProps {
   onSpeed: (speed: number) => void;
   onJumpQueue: (id: string) => void;
   onRegisterBack?: (handler: (() => boolean) | null) => void;
+  anchorRect?: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    hostWidth?: number;
+    hostHeight?: number;
+  } | null;
+  isClosing?: boolean;
+  onCloseComplete?: () => void;
 }
 
 export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
@@ -101,13 +111,57 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
   onSpeed,
   onJumpQueue,
   onRegisterBack,
+  anchorRect = null,
+  isClosing = false,
+  onCloseComplete,
 }) => {
   const phoneMode = usePhoneMode();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [dragValue, setDragValue] = useState(0);
   const [panelTab, setPanelTab] = useState<'transcript' | 'queue'>('transcript');
   const [mobileView, setMobileView] = useState<'stage' | 'transcript' | 'queue'>('stage');
   const [showSleepSheet, setShowSleepSheet] = useState(false);
+
+  // Morph animation state (GPU compositor only for silky 120Hz)
+  const [morphReady, setMorphReady] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const [sheetDragging, setSheetDragging] = useState(false);
+  const dragStartRef = useRef<{ y: number; t: number } | null>(null);
+
+  const collapsedTransform = useMemo(() => {
+    if (!anchorRect || typeof window === 'undefined') {
+      return 'translate3d(0, 92%, 0) scale(0.92)';
+    }
+    const parent = rootRef.current?.offsetParent as HTMLElement | null;
+    const hostW = anchorRect.hostWidth || parent?.clientWidth || window.innerWidth;
+    const hostH = anchorRect.hostHeight || parent?.clientHeight || window.innerHeight;
+    const sx = Math.max(0.2, Math.min(1, anchorRect.width / Math.max(1, hostW)));
+    const sy = Math.max(0.08, Math.min(1, anchorRect.height / Math.max(1, hostH)));
+    const tx = anchorRect.left + anchorRect.width / 2 - hostW / 2;
+    const ty = anchorRect.top + anchorRect.height / 2 - hostH / 2;
+    return `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+  }, [anchorRect]);
+
+  useLayoutEffect(() => {
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setMorphReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isClosing) return;
+    const timer = window.setTimeout(() => {
+      onCloseComplete?.();
+    }, 340);
+    return () => window.clearTimeout(timer);
+  }, [isClosing, onCloseComplete]);
 
   // Register layered back handler: Sleep sheet -> Transcript/Queue sub-view -> collapse player
   useEffect(() => {
@@ -130,6 +184,42 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
   const shown = dragging ? dragValue : Math.min(positionMs, max);
   const frac = Math.max(0, Math.min(1, shown / max));
   const ytUrl = `https://www.youtube.com/watch?v=${track.id}&t=${Math.floor(positionMs / 1000)}s`;
+
+  const isExpanded = morphReady && !isClosing;
+  const dragProgress = Math.max(0, Math.min(1, dragY / 380));
+  const dragScale = 1 - dragProgress * 0.14;
+  const dragRadius = Math.round(dragProgress * 32);
+
+  const stageTransform = sheetDragging
+    ? `translate3d(0, ${dragY.toFixed(1)}px, 0) scale(${dragScale.toFixed(3)})`
+    : isExpanded
+      ? 'translate3d(0, 0, 0) scale(1)'
+      : collapsedTransform;
+
+  const onHeaderPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).closest('button, a')) return;
+    dragStartRef.current = { y: e.clientY, t: performance.now() };
+    setSheetDragging(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onHeaderPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (!dragStartRef.current) return;
+    const dy = Math.max(0, e.clientY - dragStartRef.current.y);
+    setDragY(dy);
+  };
+  const onHeaderPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (!dragStartRef.current) return;
+    const dy = Math.max(0, e.clientY - dragStartRef.current.y);
+    const dt = Math.max(1, performance.now() - dragStartRef.current.t);
+    const velocity = dy / dt;
+    dragStartRef.current = null;
+    setSheetDragging(false);
+    setDragY(0);
+    if (dy > 95 || (dy > 38 && velocity > 0.55)) {
+      haptics.tick();
+      onClose();
+    }
+  };
 
   const renderQueuePanel = () => (
     <div className={`h-full overflow-y-auto ${phoneMode ? 'px-4 py-4' : 'px-4 sm:px-8 py-6'} space-y-2.5 max-w-2xl mx-auto w-full`}>
@@ -216,10 +306,22 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
 
   return (
     <div
-      className={`${phoneMode ? 'absolute' : 'fixed'} inset-0 z-50 flex flex-col m3-sheet-enter`}
+      ref={rootRef}
+      className={`${phoneMode ? 'absolute' : 'fixed'} inset-0 z-50 flex flex-col overflow-hidden`}
       style={{
         backgroundColor: 'var(--md-surface)',
         color: 'var(--md-on-surface)',
+        transform: stageTransform,
+        borderRadius: sheetDragging ? `${dragRadius}px` : isExpanded ? '0px' : '26px',
+        opacity: isExpanded ? 1 : isClosing ? 0.35 : 0.72,
+        transition: sheetDragging
+          ? 'none'
+          : isClosing
+            ? 'transform 330ms cubic-bezier(0.32, 0, 0.25, 1), border-radius 320ms cubic-bezier(0.32, 0, 0.25, 1), opacity 280ms ease'
+            : 'transform 420ms cubic-bezier(0.32, 1.12, 0.24, 1), border-radius 380ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 200ms ease',
+        transformOrigin: 'center center',
+        willChange: 'transform, opacity, border-radius',
+        boxShadow: isExpanded ? 'none' : '0 24px 60px rgba(0,0,0,0.38)',
       }}
       role="dialog"
       aria-modal="true"
@@ -235,8 +337,29 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
         }}
       />
 
+      {/* Interactive Morph Drag Handle */}
+      <div
+        onPointerDown={onHeaderPointerDown}
+        onPointerMove={onHeaderPointerMove}
+        onPointerUp={onHeaderPointerUp}
+        onPointerCancel={onHeaderPointerUp}
+        className="relative z-20 flex flex-col items-center pt-2 pb-0.5 touch-none cursor-grab active:cursor-grabbing shrink-0"
+      >
+        <span
+          aria-hidden="true"
+          className="w-10 h-1 rounded-full opacity-35"
+          style={{ backgroundColor: 'var(--md-on-surface-variant)' }}
+        />
+      </div>
+
       {/* Header */}
-      <header className={`relative z-10 flex items-center justify-between gap-2 ${phoneMode ? 'px-4 h-14' : 'px-4 sm:px-6 h-16'} shrink-0`}>
+      <header
+        onPointerDown={onHeaderPointerDown}
+        onPointerMove={onHeaderPointerMove}
+        onPointerUp={onHeaderPointerUp}
+        onPointerCancel={onHeaderPointerUp}
+        className={`relative z-10 flex items-center justify-between gap-2 ${phoneMode ? 'px-4 h-12' : 'px-4 sm:px-6 h-14'} shrink-0 touch-none`}
+      >
         <button
           type="button"
           onClick={() => {
@@ -419,23 +542,27 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
               </p>
             )}
 
-            {/* Animated Wavy Seek Slider */}
+            {/* Animated Wavy Seek Slider (true M3 Expressive split track, thick stroke, calm drift) */}
             <div className="space-y-1">
-              <div className="relative h-9 flex items-center">
+              <div className="relative h-10 flex items-center">
                 <WavyLinearProgress
                   fraction={frac}
                   active={playing && !dragging}
-                  height={12}
+                  height={16}
+                  strokeWidth={5.5}
+                  gapPx={7}
                 />
                 {/* Crisp M3 Expressive vertical pill thumb */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 rounded-full transition-transform duration-150"
+                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[7px] rounded-full"
                   style={{
                     left: `${frac * 100}%`,
-                    height: dragging ? 30 : 24,
+                    height: dragging ? 34 : 26,
                     backgroundColor: 'var(--md-primary)',
-                    boxShadow: '0 1px 4px rgba(0,0,0,0.22)',
+                    boxShadow: '0 2px 6px rgba(0,0,0,0.22)',
+                    transition: 'height 160ms var(--m3-spring-spatial-bounce)',
+                    willChange: 'left, height',
                   }}
                 />
                 <input
@@ -662,7 +789,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
       {/* Material 3 Expressive Sleep Timer Modal Bottom Sheet */}
       {showSleepSheet && (
         <div
-          className="absolute inset-0 z-30 flex items-end justify-center bg-black/45 backdrop-blur-[2px]"
+          className="absolute inset-0 z-30 flex items-end justify-center bg-black/50"
           onClick={() => setShowSleepSheet(false)}
           role="dialog"
           aria-modal="true"

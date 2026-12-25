@@ -13,7 +13,7 @@ export const Transcript: React.FC<{
   cues: Cue[];
   positionMs: number;
   onSeek: (ms: number) => void;
-}> = ({ cues, positionMs, onSeek }) => {
+}> = React.memo(({ cues, positionMs, onSeek }) => {
   const active = useMemo(() => activeCueIndex(cues, positionMs), [cues, positionMs]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -126,4 +126,4 @@ export const Transcript: React.FC<{
       )}
     </div>
   );
-};
+});

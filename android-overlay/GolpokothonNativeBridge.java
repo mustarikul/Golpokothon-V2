@@ -12,16 +12,18 @@ import android.webkit.WebView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.schabi.newpipe.extractor.MediaFormat;
+import org.schabi.newpipe.extractor.NewPipe;
+import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.extractor.stream.DeliveryMethod;
+import org.schabi.newpipe.extractor.stream.StreamExtractor;
+import org.schabi.newpipe.extractor.stream.SubtitlesStream;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -30,20 +32,30 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * Native bridge connecting the Web UI to:
+ * - NewPipeExtractor (matching the source Android repository's audio & Bengali caption backend)
+ * - OkHttp chunked Range downloader with automatic retries
+ * - Android M3 Expressive VibrationEffect primitive haptics
+ * - Media playback foreground keep-alive service
+ */
 public class GolpokothonNativeBridge {
-    private static final String WEB_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    private static final String ANDROID_VR_UA =
-            "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
-    private static final String ANDROID_UA =
-            "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip";
-    private static final String IOS_UA =
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    private static final long RANGE_CHUNK_BYTES = 2L * 1024L * 1024L;
+    private static final int MAX_CHUNK_RETRIES = 3;
+    private static final Pattern FMT_PATTERN = Pattern.compile("fmt=[^&]*");
+
+    private static volatile boolean newPipeInitialized = false;
 
     private final MainActivity activity;
     private final WebView webView;
     private final ExecutorService executor = Executors.newFixedThreadPool(3);
     private final File downloadsDir;
+    private final OkHttpDownloader downloader;
 
     public GolpokothonNativeBridge(MainActivity activity, WebView webView) {
         this.activity = activity;
@@ -52,6 +64,18 @@ public class GolpokothonNativeBridge {
         if (!this.downloadsDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             this.downloadsDir.mkdirs();
+        }
+        this.downloader = OkHttpDownloader.getInstance();
+        ensureNewPipe();
+    }
+
+    private void ensureNewPipe() {
+        if (newPipeInitialized) return;
+        synchronized (GolpokothonNativeBridge.class) {
+            if (!newPipeInitialized) {
+                NewPipe.init(downloader);
+                newPipeInitialized = true;
+            }
         }
     }
 
@@ -173,156 +197,223 @@ public class GolpokothonNativeBridge {
     private static class StreamPick {
         final String url;
         final String mime;
-        final String ua;
-        final long contentLength;
+        final String ext;
 
-        StreamPick(String url, String mime, String ua, long contentLength) {
+        StreamPick(String url, String mime, String ext) {
             this.url = url;
             this.mime = mime;
-            this.ua = ua;
-            this.contentLength = contentLength;
+            this.ext = ext;
         }
     }
 
-    private static String readAll(InputStream is) throws Exception {
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            char[] buf = new char[8192];
-            int n;
-            while ((n = br.read(buf)) != -1) {
-                sb.append(buf, 0, n);
+    private StreamExtractor openYouTubeExtractor(String videoId) throws Exception {
+        ensureNewPipe();
+        String watchUrl = "https://www.youtube.com/watch?v=" + videoId;
+        StreamExtractor extractor = ServiceList.YouTube.getStreamExtractor(watchUrl);
+        extractor.fetchPage();
+        return extractor;
+    }
+
+    private StreamPick pickAudioStream(String videoId, boolean compact) throws Exception {
+        StreamExtractor extractor = openYouTubeExtractor(videoId);
+        List<AudioStream> raw = extractor.getAudioStreams();
+        if (raw == null || raw.isEmpty()) {
+            throw new IOException("No audio streams returned by extractor");
+        }
+
+        List<AudioStream> candidates = new ArrayList<>();
+        for (AudioStream s : raw) {
+            if (s == null) continue;
+            String content = s.getContent();
+            if (content == null || content.isEmpty()) continue;
+            if (s.getDeliveryMethod() == DeliveryMethod.PROGRESSIVE_HTTP) {
+                candidates.add(s);
             }
         }
-        return sb.toString();
-    }
+        if (candidates.isEmpty()) {
+            for (AudioStream s : raw) {
+                if (s == null) continue;
+                String content = s.getContent();
+                if (content != null && !content.isEmpty() && !content.contains(".m3u8")) {
+                    candidates.add(s);
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            throw new IOException("No progressive audio stream available");
+        }
 
-    private static JSONObject fetchPlayerViaInnerTube(String videoId, String clientName) {
-        HttpURLConnection conn = null;
-        try {
-            JSONObject client = new JSONObject();
-            String ua;
-            if ("ANDROID_VR".equals(clientName)) {
-                client.put("clientName", "ANDROID_VR");
-                client.put("clientVersion", "1.62.27");
-                client.put("deviceMake", "Oculus");
-                client.put("deviceModel", "Quest 3");
-                client.put("osName", "Android");
-                client.put("osVersion", "12L");
-                client.put("androidSdkVersion", 32);
-                ua = ANDROID_VR_UA;
-            } else if ("ANDROID".equals(clientName)) {
-                client.put("clientName", "ANDROID");
-                client.put("clientVersion", "20.10.38");
-                client.put("androidSdkVersion", 30);
-                client.put("osName", "Android");
-                client.put("osVersion", "11");
-                ua = ANDROID_UA;
+        Collections.sort(candidates, (a, b) -> {
+            MediaFormat af = a.getFormat();
+            MediaFormat bf = b.getFormat();
+            String am = af != null ? af.getMimeType().toLowerCase() : "";
+            String bm = bf != null ? bf.getMimeType().toLowerCase() : "";
+            int aRate = a.getAverageBitrate() > 0 ? a.getAverageBitrate() : a.getBitrate();
+            int bRate = b.getAverageBitrate() > 0 ? b.getAverageBitrate() : b.getBitrate();
+
+            if (compact) {
+                int aOpus = (af == MediaFormat.WEBMA_OPUS || am.contains("opus") || am.contains("webm")) ? 0 : 1;
+                int bOpus = (bf == MediaFormat.WEBMA_OPUS || bm.contains("opus") || bm.contains("webm")) ? 0 : 1;
+                if (aOpus != bOpus) return Integer.compare(aOpus, bOpus);
+                return Integer.compare(Math.abs(aRate - 70), Math.abs(bRate - 70));
             } else {
-                client.put("clientName", "IOS");
-                client.put("clientVersion", "20.10.4");
-                client.put("deviceMake", "Apple");
-                client.put("deviceModel", "iPhone16,2");
-                client.put("osName", "iPhone");
-                client.put("osVersion", "18.3.2.22D82");
-                ua = IOS_UA;
+                int aM4a = (af == MediaFormat.M4A || am.contains("mp4") || am.contains("m4a")) ? 0 : 1;
+                int bM4a = (bf == MediaFormat.M4A || bm.contains("mp4") || bm.contains("m4a")) ? 0 : 1;
+                if (aM4a != bM4a) return Integer.compare(aM4a, bM4a);
+                return Integer.compare(bRate, aRate);
             }
-            client.put("hl", "en");
-            client.put("gl", "US");
+        });
 
-            JSONObject ctx = new JSONObject();
-            ctx.put("client", client);
+        AudioStream chosen = candidates.get(0);
+        MediaFormat fmt = chosen.getFormat();
+        String mime = (fmt != null && fmt.getMimeType() != null && !fmt.getMimeType().isEmpty())
+                ? fmt.getMimeType()
+                : "audio/mp4";
+        String ext = (fmt != null && fmt.getSuffix() != null && !fmt.getSuffix().isEmpty())
+                ? fmt.getSuffix()
+                : ((mime.contains("webm") || mime.contains("opus")) ? "webm" : "m4a");
+        if ("mp4".equalsIgnoreCase(ext)) ext = "m4a";
+        return new StreamPick(chosen.getContent(), mime, ext);
+    }
 
-            JSONObject body = new JSONObject();
-            body.put("videoId", videoId);
-            body.put("contentCheckOk", true);
-            body.put("racyCheckOk", true);
-            body.put("context", ctx);
-
-            URL url = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", ua);
-            conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-
-            byte[] outBytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(outBytes);
+    private long probeContentLength(OkHttpClient client, String url) {
+        Request req = new Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                .header("Range", "bytes=0-0")
+                .build();
+        try (Response resp = client.newCall(req).execute()) {
+            String cr = resp.header("Content-Range");
+            if (cr != null) {
+                int slash = cr.lastIndexOf('/');
+                if (slash >= 0 && slash + 1 < cr.length()) {
+                    String totalStr = cr.substring(slash + 1).trim();
+                    if (!"*".equals(totalStr)) {
+                        return Long.parseLong(totalStr);
+                    }
+                }
             }
+            String cl = resp.header("Content-Length");
+            if (cl != null && resp.code() == 200) {
+                return Long.parseLong(cl.trim());
+            }
+        } catch (Exception ignored) {
+        }
+        return -1L;
+    }
 
-            if (conn.getResponseCode() != 200) return null;
-            String resp = readAll(conn.getInputStream());
-            JSONObject out = new JSONObject();
-            out.put("json", new JSONObject(resp));
-            out.put("ua", ua);
-            return out;
-        } catch (Exception e) {
-            return null;
-        } finally {
-            if (conn != null) conn.disconnect();
+    private void emitDownloadProgress(String reqId, long received, long total) {
+        double progress = total > 0 ? Math.min(1.0, (double) received / total) : -1.0;
+        String pJs = "window.__gkNative && window.__gkNative.onDownloadProgress("
+                + JSONObject.quote(reqId) + ", " + progress + ", " + received + ", " + total + ");";
+        evalJs(pJs);
+    }
+
+    private long downloadDirect(OkHttpClient client, String url, File partFile, String reqId, long knownTotal) throws IOException {
+        Request req = new Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                .build();
+        try (Response resp = client.newCall(req).execute()) {
+            if (!resp.isSuccessful() || resp.body() == null) {
+                throw new IOException("Audio download HTTP " + resp.code());
+            }
+            long total = resp.body().contentLength();
+            if (total <= 0) total = knownTotal;
+
+            long received = 0;
+            long lastEmit = 0;
+            try (InputStream is = resp.body().byteStream();
+                 FileOutputStream fos = new FileOutputStream(partFile, false)) {
+                byte[] buf = new byte[32 * 1024];
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    fos.write(buf, 0, n);
+                    received += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastEmit >= 160) {
+                        lastEmit = now;
+                        emitDownloadProgress(reqId, received, total);
+                    }
+                }
+                fos.flush();
+            }
+            emitDownloadProgress(reqId, received, total > 0 ? total : received);
+            return received;
         }
     }
 
-    private static StreamPick pickAudioStream(String videoId, boolean compact) {
-        String[] clients = {"ANDROID_VR", "ANDROID", "IOS"};
-        for (String client : clients) {
-            JSONObject res = fetchPlayerViaInnerTube(videoId, client);
-            if (res == null) continue;
-            JSONObject json = res.optJSONObject("json");
-            String ua = res.optString("ua", ANDROID_VR_UA);
-            if (json == null) continue;
-            JSONObject streaming = json.optJSONObject("streamingData");
-            if (streaming == null) continue;
-            JSONArray adaptive = streaming.optJSONArray("adaptiveFormats");
-            if (adaptive == null) continue;
+    private long downloadChunked(OkHttpClient client, String url, File partFile, String reqId, long total) throws IOException {
+        long received = 0;
+        long lastEmit = 0;
+        try (FileOutputStream fos = new FileOutputStream(partFile, false)) {
+            byte[] buf = new byte[32 * 1024];
+            while (received < total) {
+                long end = Math.min(total - 1, received + RANGE_CHUNK_BYTES - 1);
+                IOException lastErr = null;
+                boolean chunkOk = false;
 
-            List<JSONObject> audio = new ArrayList<>();
-            for (int i = 0; i < adaptive.length(); i++) {
-                JSONObject f = adaptive.optJSONObject(i);
-                if (f == null) continue;
-                String mime = f.optString("mimeType", "");
-                String u = f.optString("url", "");
-                if (mime.startsWith("audio/") && !u.isEmpty()) {
-                    audio.add(f);
+                for (int attempt = 0; attempt < MAX_CHUNK_RETRIES; attempt++) {
+                    long start = received;
+                    Request req = new Request.Builder()
+                            .url(url)
+                            .get()
+                            .header("User-Agent", OkHttpDownloader.DEFAULT_USER_AGENT)
+                            .header("Range", "bytes=" + start + "-" + end)
+                            .build();
+                    try (Response resp = client.newCall(req).execute()) {
+                        int code = resp.code();
+                        ResponseBody body = resp.body();
+                        if ((code != 206 && code != 200) || body == null) {
+                            throw new IOException("Chunk HTTP " + code);
+                        }
+                        if (code == 200 && start > 0) {
+                            throw new IOException("Server ignored Range header");
+                        }
+                        long expected = end - start + 1;
+                        long chunkGot = 0;
+                        try (InputStream is = body.byteStream()) {
+                            int n;
+                            while ((n = is.read(buf)) != -1) {
+                                fos.write(buf, 0, n);
+                                received += n;
+                                chunkGot += n;
+                                long now = System.currentTimeMillis();
+                                if (now - lastEmit >= 160) {
+                                    lastEmit = now;
+                                    emitDownloadProgress(reqId, received, total);
+                                }
+                            }
+                        }
+                        if (chunkGot > 0 && (code == 200 || received >= total || chunkGot >= expected)) {
+                            chunkOk = true;
+                            break;
+                        }
+                        if (chunkGot == 0) {
+                            throw new IOException("Empty audio chunk");
+                        }
+                        // Partial chunk progress was written; continue from updated received offset.
+                        lastErr = new IOException("Incomplete chunk, resuming");
+                    } catch (IOException e) {
+                        lastErr = e;
+                        try {
+                            Thread.sleep(250L * (attempt + 1));
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw new IOException("Download interrupted", ie);
+                        }
+                    }
+                }
+                if (!chunkOk) {
+                    throw lastErr != null ? lastErr : new IOException("Audio chunk download failed");
                 }
             }
-            if (audio.isEmpty()) continue;
-
-            Collections.sort(audio, (a, b) -> {
-                String am = a.optString("mimeType", "").toLowerCase();
-                String bm = b.optString("mimeType", "").toLowerCase();
-                if (compact) {
-                    int aOpus = am.contains("opus") ? 0 : 1;
-                    int bOpus = bm.contains("opus") ? 0 : 1;
-                    if (aOpus != bOpus) return Integer.compare(aOpus, bOpus);
-                    double aDiff = Math.abs(a.optDouble("averageBitrate", a.optDouble("bitrate", 0)) / 1000.0 - 70.0);
-                    double bDiff = Math.abs(b.optDouble("averageBitrate", b.optDouble("bitrate", 0)) / 1000.0 - 70.0);
-                    return Double.compare(aDiff, bDiff);
-                } else {
-                    int aM4a = am.contains("mp4") ? 0 : 1;
-                    int bM4a = bm.contains("mp4") ? 0 : 1;
-                    if (aM4a != bM4a) return Integer.compare(aM4a, bM4a);
-                    return Double.compare(
-                            b.optDouble("averageBitrate", b.optDouble("bitrate", 0)),
-                            a.optDouble("averageBitrate", a.optDouble("bitrate", 0))
-                    );
-                }
-            });
-
-            JSONObject chosen = audio.get(0);
-            String fullMime = chosen.optString("mimeType", "audio/mp4");
-            String mime = fullMime.split(";")[0].trim();
-            long cl = 0;
-            try {
-                cl = Long.parseLong(chosen.optString("contentLength", "0"));
-            } catch (Exception ignored) {
-            }
-            return new StreamPick(chosen.optString("url"), mime, ua, cl);
+            fos.flush();
         }
-        return null;
+        emitDownloadProgress(reqId, received, total);
+        return received;
     }
 
     @JavascriptInterface
@@ -330,19 +421,14 @@ public class GolpokothonNativeBridge {
         executor.execute(() -> {
             JSONObject result = new JSONObject();
             try {
-                if (!videoId.matches("^[\\w-]{6,20}$")) {
+                if (videoId == null || !videoId.matches("^[\\w-]{6,20}$")) {
                     result.put("ok", false);
                     result.put("error", "Invalid video ID");
                 } else {
                     StreamPick pick = pickAudioStream(videoId, compact);
-                    if (pick == null) {
-                        result.put("ok", false);
-                        result.put("error", "No direct audio stream available");
-                    } else {
-                        result.put("ok", true);
-                        result.put("url", pick.url);
-                        result.put("mime", pick.mime);
-                    }
+                    result.put("ok", true);
+                    result.put("url", pick.url);
+                    result.put("mime", pick.mime);
                 }
             } catch (Exception e) {
                 try {
@@ -361,63 +447,38 @@ public class GolpokothonNativeBridge {
     public void downloadAudio(final String reqId, final String videoId, final boolean compact) {
         executor.execute(() -> {
             JSONObject result = new JSONObject();
-            HttpURLConnection conn = null;
             File partFile = null;
             try {
-                if (!videoId.matches("^[\\w-]{6,20}$")) {
+                if (videoId == null || !videoId.matches("^[\\w-]{6,20}$")) {
                     throw new IllegalArgumentException("Invalid video ID");
                 }
                 StreamPick pick = pickAudioStream(videoId, compact);
-                if (pick == null) {
-                    throw new Exception("Could not find a downloadable audio stream from YouTube.");
-                }
-                String ext = (pick.mime.contains("webm") || pick.mime.contains("opus")) ? "webm" : "m4a";
-                File finalFile = new File(downloadsDir, videoId + "." + ext);
-                partFile = new File(downloadsDir, videoId + "." + ext + ".part");
+                File finalFile = new File(downloadsDir, videoId + "." + pick.ext);
+                partFile = new File(downloadsDir, videoId + "." + pick.ext + ".part");
 
-                URL url = new URL(pick.url);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(12000);
-                conn.setReadTimeout(20000);
-                conn.setRequestProperty("User-Agent", pick.ua);
+                OkHttpClient client = downloader.getClient();
+                long total = probeContentLength(client, pick.url);
+                long received;
 
-                int code = conn.getResponseCode();
-                if (code != 200 && code != 206) {
-                    throw new Exception("Audio download HTTP " + code);
-                }
-                long total = conn.getContentLengthLong();
-                if (total <= 0) total = pick.contentLength;
-
-                long received = 0;
-                long lastEmit = 0;
-                try (InputStream is = conn.getInputStream();
-                     FileOutputStream fos = new FileOutputStream(partFile)) {
-                    byte[] buf = new byte[32 * 1024];
-                    int n;
-                    while ((n = is.read(buf)) != -1) {
-                        fos.write(buf, 0, n);
-                        received += n;
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmit >= 160) {
-                            lastEmit = now;
-                            double progress = total > 0 ? Math.min(1.0, (double) received / total) : -1.0;
-                            String pJs = "window.__gkNative && window.__gkNative.onDownloadProgress("
-                                    + JSONObject.quote(reqId) + ", " + progress + ", " + received + ", " + total + ");";
-                            evalJs(pJs);
-                        }
+                if (total > RANGE_CHUNK_BYTES) {
+                    try {
+                        received = downloadChunked(client, pick.url, partFile, reqId, total);
+                    } catch (IOException chunkErr) {
+                        received = downloadDirect(client, pick.url, partFile, reqId, total);
                     }
-                    fos.flush();
+                } else {
+                    received = downloadDirect(client, pick.url, partFile, reqId, total);
                 }
 
-                if (received == 0) {
-                    throw new Exception("Downloaded audio was empty.");
+                if (received <= 0) {
+                    throw new IOException("Downloaded audio was empty.");
                 }
                 if (finalFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     finalFile.delete();
                 }
                 if (!partFile.renameTo(finalFile)) {
-                    throw new Exception("Could not save downloaded audio file.");
+                    throw new IOException("Could not save downloaded audio file.");
                 }
 
                 result.put("ok", true);
@@ -434,8 +495,6 @@ public class GolpokothonNativeBridge {
                     result.put("error", e.getMessage() != null ? e.getMessage() : "Download failed");
                 } catch (Exception ignored) {
                 }
-            } finally {
-                if (conn != null) conn.disconnect();
             }
             String js = "window.__gkNative && window.__gkNative.onDownloadComplete("
                     + JSONObject.quote(reqId) + ", " + JSONObject.quote(result.toString()) + ");";
@@ -511,7 +570,7 @@ public class GolpokothonNativeBridge {
         return null;
     }
 
-    private static JSONObject pickBengaliTrack(JSONArray tracks) {
+    private static JSONObject pickBengaliTrackJson(JSONArray tracks) {
         JSONObject firstBn = null;
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject t = tracks.optJSONObject(i);
@@ -527,32 +586,38 @@ public class GolpokothonNativeBridge {
         return firstBn;
     }
 
-    private static String fetchText(String urlStr, String ua, boolean withCookies) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setRequestProperty("User-Agent", ua);
-            conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-            if (withCookies) {
-                conn.setRequestProperty("Cookie", "SOCS=CAI; CONSENT=YES+1");
+    private static SubtitlesStream pickBengaliSubtitle(List<SubtitlesStream> subs) {
+        if (subs == null || subs.isEmpty()) return null;
+        SubtitlesStream firstBn = null;
+        for (SubtitlesStream sub : subs) {
+            if (sub == null) continue;
+            String tag = sub.getLanguageTag();
+            if (tag == null) continue;
+            if (tag.toLowerCase().startsWith("bn")) {
+                if (!sub.isAutoGenerated()) {
+                    return sub;
+                }
+                if (firstBn == null) firstBn = sub;
             }
-            if (conn.getResponseCode() != 200) return null;
-            return readAll(conn.getInputStream());
-        } catch (Exception e) {
-            return null;
-        } finally {
-            if (conn != null) conn.disconnect();
         }
+        return firstBn;
     }
 
     private static String replaceFmt(String baseUrl, String fmt) {
-        Pattern p = Pattern.compile("fmt=[^&]*");
-        Matcher m = p.matcher(baseUrl);
+        Matcher m = FMT_PATTERN.matcher(baseUrl);
         if (m.find()) return m.replaceFirst("fmt=" + fmt);
         return baseUrl + (baseUrl.contains("?") ? "&" : "?") + "fmt=" + fmt;
+    }
+
+    private String fetchSubtitleBody(String baseUrl) {
+        String body = downloader.fetchText(replaceFmt(baseUrl, "vtt"), OkHttpDownloader.DEFAULT_USER_AGENT, true);
+        if (body != null && !body.trim().isEmpty()) return body;
+        body = downloader.fetchText(replaceFmt(baseUrl, "srv1"), OkHttpDownloader.DEFAULT_USER_AGENT, true);
+        if (body != null && !body.trim().isEmpty()) return body;
+        body = downloader.fetchText(replaceFmt(baseUrl, "json3"), OkHttpDownloader.DEFAULT_USER_AGENT, true);
+        if (body != null && !body.trim().isEmpty()) return body;
+        body = downloader.fetchText(baseUrl, OkHttpDownloader.DEFAULT_USER_AGENT, true);
+        return (body != null && !body.trim().isEmpty()) ? body : null;
     }
 
     @JavascriptInterface
@@ -560,16 +625,22 @@ public class GolpokothonNativeBridge {
         executor.execute(() -> {
             String out = "null";
             try {
-                if (videoId.matches("^[\\w-]{6,20}$")) {
-                    String html = fetchText("https://www.youtube.com/watch?v=" + videoId + "&hl=en", WEB_UA, true);
+                if (videoId != null && videoId.matches("^[\\w-]{6,20}$")) {
+                    // Lightweight check matching CaptionProbe.kt
+                    String html = downloader.fetchText(
+                            "https://www.youtube.com/watch?v=" + videoId + "&hl=en",
+                            OkHttpDownloader.DEFAULT_USER_AGENT,
+                            true
+                    );
                     if (html != null && html.contains("\"videoDetails\"")
-                            && !html.contains("\"LOGIN_REQUIRED\"")) {
+                            && !html.contains("\"LOGIN_REQUIRED\"")
+                            && !html.toLowerCase().contains("not a bot")) {
                         String arr = extractCaptionTracksJson(html);
                         if (arr == null) {
                             out = "false";
                         } else {
                             JSONArray tracks = new JSONArray(arr);
-                            out = pickBengaliTrack(tracks) != null ? "true" : "false";
+                            out = pickBengaliTrackJson(tracks) != null ? "true" : "false";
                         }
                     }
                 }
@@ -591,60 +662,60 @@ public class GolpokothonNativeBridge {
                 result.put("hasBengali", false);
                 result.put("source", "none");
 
-                if (videoId.matches("^[\\w-]{6,20}$")) {
-                    JSONArray tracks = null;
-                    String ua = WEB_UA;
-
-                    // 1) Try watch page first (phone IP avoids datacenter bot blocks)
-                    String html = fetchText("https://www.youtube.com/watch?v=" + videoId + "&hl=en", WEB_UA, true);
-                    if (html != null) {
-                        String arr = extractCaptionTracksJson(html);
-                        if (arr != null) {
-                            tracks = new JSONArray(arr);
+                if (videoId != null && videoId.matches("^[\\w-]{6,20}$")) {
+                    // 1) Primary: NewPipeExtractor (same backend as source Android repository)
+                    try {
+                        StreamExtractor extractor = openYouTubeExtractor(videoId);
+                        SubtitlesStream picked = pickBengaliSubtitle(extractor.getSubtitles(MediaFormat.VTT));
+                        if (picked == null) {
+                            picked = pickBengaliSubtitle(extractor.getSubtitles(MediaFormat.SRT));
                         }
-                    }
-
-                    // 2) InnerTube fallback
-                    if (tracks == null || tracks.length() == 0) {
-                        for (String client : new String[]{"ANDROID_VR", "IOS", "ANDROID"}) {
-                            JSONObject out = fetchPlayerViaInnerTube(videoId, client);
-                            if (out == null) continue;
-                            JSONObject j = out.optJSONObject("json");
-                            if (j == null) continue;
-                            JSONObject caps = j.optJSONObject("captions");
-                            if (caps == null) continue;
-                            JSONObject renderer = caps.optJSONObject("playerCaptionsTracklistRenderer");
-                            if (renderer == null) continue;
-                            JSONArray list = renderer.optJSONArray("captionTracks");
-                            if (list != null && list.length() > 0) {
-                                tracks = list;
-                                ua = out.optString("ua", WEB_UA);
-                                break;
+                        if (picked == null) {
+                            picked = pickBengaliSubtitle(extractor.getSubtitles(MediaFormat.TTML));
+                        }
+                        if (picked != null && picked.getContent() != null && !picked.getContent().isEmpty()) {
+                            String body = fetchSubtitleBody(picked.getContent());
+                            if (body != null) {
+                                String lang = picked.getLanguageTag();
+                                if (picked.isAutoGenerated()) {
+                                    lang = lang + " (auto)";
+                                }
+                                result.put("vtt", body);
+                                result.put("lang", lang);
+                                result.put("hasBengali", true);
+                                result.put("source", "youtube");
                             }
                         }
+                    } catch (Exception ignored) {
+                        // Fall through to watch-page fallback below
                     }
 
-                    if (tracks != null && tracks.length() > 0) {
-                        JSONObject pick = pickBengaliTrack(tracks);
-                        if (pick != null) {
-                            String baseUrl = pick.optString("baseUrl", "");
-                            if (!baseUrl.isEmpty()) {
-                                String body = fetchText(replaceFmt(baseUrl, "vtt"), ua, true);
-                                if (body == null || body.trim().isEmpty()) {
-                                    body = fetchText(replaceFmt(baseUrl, "srv1"), ua, true);
-                                }
-                                if (body == null || body.trim().isEmpty()) {
-                                    body = fetchText(baseUrl, ua, true);
-                                }
-                                if (body != null && body.trim().length() > 0) {
-                                    String lang = pick.optString("languageCode", "bn");
-                                    if ("asr".equalsIgnoreCase(pick.optString("kind", ""))) {
-                                        lang = lang + " (auto)";
+                    // 2) Fallback: watch-page captionTracks JSON parse
+                    if (!result.optBoolean("hasBengali", false)) {
+                        String html = downloader.fetchText(
+                                "https://www.youtube.com/watch?v=" + videoId + "&hl=en",
+                                OkHttpDownloader.DEFAULT_USER_AGENT,
+                                true
+                        );
+                        if (html != null) {
+                            String arr = extractCaptionTracksJson(html);
+                            if (arr != null) {
+                                JSONObject pick = pickBengaliTrackJson(new JSONArray(arr));
+                                if (pick != null) {
+                                    String baseUrl = pick.optString("baseUrl", "");
+                                    if (!baseUrl.isEmpty()) {
+                                        String body = fetchSubtitleBody(baseUrl);
+                                        if (body != null) {
+                                            String lang = pick.optString("languageCode", "bn");
+                                            if ("asr".equalsIgnoreCase(pick.optString("kind", ""))) {
+                                                lang = lang + " (auto)";
+                                            }
+                                            result.put("vtt", body);
+                                            result.put("lang", lang);
+                                            result.put("hasBengali", true);
+                                            result.put("source", "youtube");
+                                        }
                                     }
-                                    result.put("vtt", body);
-                                    result.put("lang", lang);
-                                    result.put("hasBengali", true);
-                                    result.put("source", "youtube");
                                 }
                             }
                         }

@@ -396,7 +396,8 @@ export const LibraryView: React.FC<{
                     <WavyLinearProgress
                       fraction={frac}
                       active={active && isPlaying}
-                      height={8}
+                      height={11}
+                      strokeWidth={4.4}
                     />
                   )}
                 </article>

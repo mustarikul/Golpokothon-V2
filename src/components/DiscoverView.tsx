@@ -152,7 +152,8 @@ export const DiscoverView: React.FC<{
 
   const heroEpisode = inProgress[0] ?? null;
   const heroGroup = !heroEpisode ? seriesShelf[0] ?? novelShelf[0] ?? topWriters[0] ?? null : null;
-  const carouselEpisodes = inProgress.slice(1, 7);
+  // Cap "Pick up where you left off" carousel at max 5 episodes
+  const carouselEpisodes = inProgress.slice(1, 6);
 
   return (
     <div
@@ -400,7 +401,8 @@ export const DiscoverView: React.FC<{
                           ) / Math.max(1, heroEpisode.durationSec * 1000)
                         }
                         active={heroEpisode.id === playingId && isPlaying}
-                        height={10}
+                        height={14}
+                        strokeWidth={5}
                         color="var(--md-primary)"
                         trackColor="color-mix(in srgb, var(--md-on-primary-container) 18%, transparent)"
                       />
@@ -534,7 +536,8 @@ export const DiscoverView: React.FC<{
                         <WavyLinearProgress
                           fraction={frac}
                           active={ep.id === playingId && isPlaying}
-                          height={6}
+                          height={10}
+                          strokeWidth={4.2}
                         />
                       </button>
                     );

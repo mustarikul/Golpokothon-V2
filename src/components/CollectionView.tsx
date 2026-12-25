@@ -593,7 +593,12 @@ const EpisodeCard: React.FC<{
       </div>
 
       {(frac > 0.01 || active) && (
-        <WavyLinearProgress fraction={frac} active={active && env.isPlaying} height={8} />
+        <WavyLinearProgress
+          fraction={frac}
+          active={active && env.isPlaying}
+          height={11}
+          strokeWidth={4.4}
+        />
       )}
     </article>
   );

@@ -16,6 +16,8 @@ interface ExpressiveMiniPlayerProps {
   positionMs: number;
   durationMs: number;
   sleepLabel?: string | null;
+  hidden?: boolean;
+  containerRef?: React.RefObject<HTMLDivElement | null>;
   onToggle: () => void;
   onNext: () => void;
   onOpen: () => void;
@@ -32,6 +34,8 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
   positionMs,
   durationMs,
   sleepLabel,
+  hidden = false,
+  containerRef,
   onToggle,
   onNext,
   onOpen,
@@ -41,6 +45,7 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
 
   return (
     <div
+      ref={containerRef}
       role="button"
       tabIndex={0}
       onClick={() => {
@@ -54,10 +59,16 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
           onOpen();
         }
       }}
-      className="mx-auto w-full max-w-4xl rounded-[26px] px-2.5 py-2 flex flex-col gap-1.5 cursor-pointer shadow-md m3-spring hover:shadow-lg"
+      className="mx-auto w-full max-w-4xl rounded-[26px] px-2.5 py-2 flex flex-col gap-1.5 cursor-pointer shadow-md m3-spring"
       style={{
         backgroundColor: 'var(--md-surface-container-highest)',
         color: 'var(--md-on-surface)',
+        opacity: hidden ? 0 : 1,
+        transform: hidden ? 'scale(0.95) translate3d(0, 6px, 0)' : 'scale(1) translate3d(0, 0, 0)',
+        pointerEvents: hidden ? 'none' : 'auto',
+        transition:
+          'opacity 220ms cubic-bezier(0.2, 0.9, 0.25, 1), transform 340ms cubic-bezier(0.38, 1.24, 0.22, 1)',
+        willChange: 'transform, opacity',
       }}
     >
       <div className="flex items-center gap-2.5">
@@ -73,11 +84,11 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
         )}
 
         <div className="flex-1 min-w-0">
-          <div className="type-title-expressive text-sm truncate leading-tight">
+          <div className="type-title-expressive text-sm truncate leading-snug">
             {title}
           </div>
           <div
-            className="flex items-center gap-1.5 text-[11px] truncate mt-0.5 leading-tight"
+            className="flex items-center gap-1.5 text-[11px] truncate mt-0.5 leading-snug"
             style={{ color: 'var(--md-on-surface-variant)' }}
           >
             <span className="truncate">{subtitle}</span>
@@ -135,7 +146,13 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
         </div>
       </div>
 
-      <WavyLinearProgress fraction={frac} active={playing} height={6} />
+      <WavyLinearProgress
+        fraction={frac}
+        active={playing}
+        height={10}
+        strokeWidth={4.2}
+        gapPx={5}
+      />
     </div>
   );
 };

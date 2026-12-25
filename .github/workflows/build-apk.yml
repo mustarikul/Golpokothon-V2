@@ -72,13 +72,73 @@ jobs:
           const version = fs.readFileSync('VERSION', 'utf8').trim() || '0.12.3';
           const runNumber = Number.parseInt(process.env.RUN_NUMBER || '1', 10) || 1;
 
-          // 1. Patch versionCode and versionName in android/app/build.gradle
+          // 1. Patch versionCode, versionName, coreLibraryDesugaring, and NewPipeExtractor dependencies
           const appGradlePath = path.join('android', 'app', 'build.gradle');
           let appGradle = fs.readFileSync(appGradlePath, 'utf8');
           appGradle = appGradle
             .replace(/versionCode\s+\d+/, `versionCode ${runNumber}`)
             .replace(/versionName\s+"[^"]*"/, `versionName "${version}"`);
+
+          if (!appGradle.includes('coreLibraryDesugaringEnabled')) {
+            if (appGradle.includes('compileOptions {')) {
+              appGradle = appGradle.replace(
+                'compileOptions {',
+                'compileOptions {\n        coreLibraryDesugaringEnabled true',
+              );
+            } else {
+              appGradle = appGradle.replace(
+                'android {',
+                'android {\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n        sourceCompatibility JavaVersion.VERSION_21\n        targetCompatibility JavaVersion.VERSION_21\n    }',
+              );
+            }
+          }
+
+          if (!appGradle.includes('NewPipeExtractor')) {
+            const depsBlock = [
+              "    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'",
+              "    implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.26.0'",
+              "    implementation 'com.squareup.okhttp3:okhttp:4.12.0'",
+            ].join('\n');
+            appGradle = appGradle.replace(
+              /dependencies\s*\{/,
+              `dependencies {\n${depsBlock}`,
+            );
+          }
           fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+
+          // 1b. Add JitPack repository for NewPipeExtractor
+          const rootGradlePath = path.join('android', 'build.gradle');
+          if (fs.existsSync(rootGradlePath)) {
+            let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
+            if (!rootGradle.includes('jitpack.io')) {
+              rootGradle = rootGradle.replace(
+                /allprojects\s*\{\s*repositories\s*\{/,
+                "allprojects {\n    repositories {\n        maven { url 'https://jitpack.io' }",
+              );
+              fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
+            }
+          }
+          const settingsGradlePath = path.join('android', 'settings.gradle');
+          if (fs.existsSync(settingsGradlePath)) {
+            let settingsGradle = fs.readFileSync(settingsGradlePath, 'utf8');
+            if (!settingsGradle.includes('jitpack.io')) {
+              settingsGradle = settingsGradle.replace(
+                /dependencyResolutionManagement\s*\{[\s\S]*?repositories\s*\{/,
+                (match) => `${match}\n        maven { url 'https://jitpack.io' }`,
+              );
+              fs.writeFileSync(settingsGradlePath, settingsGradle, 'utf8');
+            }
+          }
+
+          // 1c. Ensure NewPipeExtractor / Rhino ProGuard rules exist
+          const proguardPath = path.join('android', 'app', 'proguard-rules.pro');
+          if (fs.existsSync(proguardPath)) {
+            let pg = fs.readFileSync(proguardPath, 'utf8');
+            if (!pg.includes('org.mozilla.javascript')) {
+              pg += '\n# NewPipeExtractor / Rhino rules\n-keep class org.mozilla.javascript.** { *; }\n-keep class org.mozilla.classfile.ClassFileWriter\n-dontwarn org.mozilla.javascript.tools.**\n';
+              fs.writeFileSync(proguardPath, pg, 'utf8');
+            }
+          }
 
           // 2. Match original app minSdkVersion (26)
           const varsPath = path.join('android', 'variables.gradle');
@@ -117,11 +177,12 @@ jobs:
             fs.writeFileSync(manifestPath, manifest, 'utf8');
           }
 
-          // 4. Copy native Java bridge, background playback service, and MainActivity
+          // 4. Copy native Java bridge (NewPipeExtractor + OkHttp), background playback service, and MainActivity
           const javaDest = path.join('android', 'app', 'src', 'main', 'java', 'app', 'gollokothon');
           fs.mkdirSync(javaDest, { recursive: true });
           for (const file of [
             'MainActivity.java',
+            'OkHttpDownloader.java',
             'GolpokothonNativeBridge.java',
             'PlaybackKeepAliveService.java',
           ]) {
@@ -132,7 +193,7 @@ jobs:
             fs.copyFileSync(src, path.join(javaDest, file));
           }
 
-          console.log(`Configured Golpokothon Android v${version} (build ${runNumber}) with native bridges`);
+          console.log(`Configured Golpokothon Android v${version} (build ${runNumber}) with NewPipeExtractor backend`);
           EOF
 
       - name: Sync web bundle into Android project
