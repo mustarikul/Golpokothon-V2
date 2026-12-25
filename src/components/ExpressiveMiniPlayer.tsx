@@ -16,8 +16,6 @@ interface ExpressiveMiniPlayerProps {
   positionMs: number;
   durationMs: number;
   sleepLabel?: string | null;
-  hidden?: boolean;
-  containerRef?: React.RefObject<HTMLDivElement | null>;
   onToggle: () => void;
   onNext: () => void;
   onOpen: () => void;
@@ -34,8 +32,6 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
   positionMs,
   durationMs,
   sleepLabel,
-  hidden = false,
-  containerRef,
   onToggle,
   onNext,
   onOpen,
@@ -45,7 +41,6 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
 
   return (
     <div
-      ref={containerRef}
       role="button"
       tabIndex={0}
       onClick={() => {
@@ -63,12 +58,6 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
       style={{
         backgroundColor: 'var(--md-surface-container-highest)',
         color: 'var(--md-on-surface)',
-        opacity: hidden ? 0 : 1,
-        transform: hidden ? 'scale(0.95) translate3d(0, 6px, 0)' : 'scale(1) translate3d(0, 0, 0)',
-        pointerEvents: hidden ? 'none' : 'auto',
-        transition:
-          'opacity 220ms cubic-bezier(0.2, 0.9, 0.25, 1), transform 340ms cubic-bezier(0.38, 1.24, 0.22, 1)',
-        willChange: 'transform, opacity',
       }}
     >
       <div className="flex items-center gap-2.5">

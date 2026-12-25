@@ -127,9 +127,9 @@ export const MobileFloatingNav: React.FC<{
     <nav
       className={`${phoneMode ? 'flex' : 'lg:hidden flex'} items-center justify-around mx-auto w-full max-w-sm h-14 px-2 rounded-full shadow-lg`}
       style={{
-        backgroundColor: 'var(--md-surface-container-high)',
+        backgroundColor: 'color-mix(in srgb, var(--md-surface-container-high) 88%, transparent)',
+        backdropFilter: 'blur(14px)',
         border: '1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent)',
-        willChange: 'transform',
       }}
       aria-label="Primary navigation"
     >

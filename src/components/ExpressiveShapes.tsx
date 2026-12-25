@@ -251,8 +251,6 @@ export const WavyLinearProgress: React.FC<{
     const svg = svgRef.current;
     if (svg) {
       svg.setAttribute('viewBox', `0 0 ${w} ${height}`);
-      svg.setAttribute('width', String(w));
-      svg.setAttribute('height', String(height));
     }
 
     const midY = height / 2;
@@ -390,16 +388,17 @@ export const WavyLinearProgress: React.FC<{
   return (
     <div
       ref={outerRef}
-      className={`relative w-full flex items-center ${className}`}
+      className={`relative w-full overflow-hidden flex items-center ${className}`}
       style={{ height }}
       aria-hidden="true"
     >
       <svg
         ref={svgRef}
-        width={widthRef.current}
+        width="100%"
         height={height}
         viewBox={`0 0 ${widthRef.current} ${height}`}
-        className="block w-full overflow-visible"
+        preserveAspectRatio="none"
+        className="block w-full h-full"
       >
         <line
           ref={trackLineRef}

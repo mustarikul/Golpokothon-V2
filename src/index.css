@@ -115,14 +115,13 @@ a,
   overscroll-behavior-y: contain;
 }
 
-/* Google Sans Flex Expressive Typographic Roles (Bengali-safe vertical clearance) */
+/* Google Sans Flex Expressive Typographic Roles */
 .type-display-xl {
   font-family: var(--font-sans);
   font-weight: 700;
   font-variation-settings: "wght" 720, "wdth" 126, "GRAD" 80;
   letter-spacing: -0.024em;
-  line-height: 1.24;
-  padding-top: 0.08em;
+  line-height: 1.12;
   text-wrap: balance;
 }
 
@@ -131,8 +130,7 @@ a,
   font-weight: 700;
   font-variation-settings: "wght" 700, "wdth" 120, "GRAD" 60;
   letter-spacing: -0.018em;
-  line-height: 1.28;
-  padding-top: 0.08em;
+  line-height: 1.18;
   text-wrap: balance;
 }
 
@@ -141,72 +139,51 @@ a,
   font-weight: 600;
   font-variation-settings: "wght" 620, "wdth" 112, "GRAD" 40;
   letter-spacing: -0.01em;
-  line-height: 1.38;
-  padding-top: 0.05em;
+  line-height: 1.3;
 }
 
 .type-label-wide {
   font-family: var(--font-sans);
   font-weight: 600;
   font-variation-settings: "wght" 600, "wdth" 110;
-  line-height: 1.3;
-}
-
-/* Prevent tall Bengali ascenders/matras (ী, ৈ, ৌ, ঁ, র্) from getting slightly clipped */
-.truncate {
-  padding-top: 0.14em;
-  margin-top: -0.14em;
-  padding-bottom: 0.1em;
-  margin-bottom: -0.1em;
-}
-
-.line-clamp-1,
-.line-clamp-2,
-.line-clamp-3 {
-  padding-top: 0.14em;
-  margin-top: -0.14em;
-  padding-bottom: 0.08em;
-  margin-bottom: -0.08em;
+  line-height: 1.25;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* GPU-accelerated Playful Expressive Spring Physics (no width/box-shadow layout thrash) */
+/* Expressive Spring Physics */
 .m3-spring {
-  transition-property: transform, border-radius, background-color, color, opacity;
+  transition-property: transform, border-radius, background-color, color, opacity, box-shadow;
   transition-duration: 320ms;
   transition-timing-function: var(--m3-spring-spatial);
-  will-change: transform;
 }
 .m3-spring:active {
-  transform: scale(0.965);
+  transform: scale(0.96);
   transition-duration: 120ms;
 }
 
 .m3-spring-fast {
   transition-property: transform, border-radius, background-color, color, opacity;
-  transition-duration: 190ms;
+  transition-duration: 200ms;
   transition-timing-function: var(--m3-spring-spatial-fast);
-  will-change: transform;
 }
 
-/* Morphing Play/Action Button: Stadium <-> Squircle with bouncy overshoot */
+/* Morphing Play/Action Button: Stadium <-> Squircle */
 .m3-morph-btn {
   border-radius: 9999px;
   transition: transform 280ms var(--m3-spring-spatial-bounce),
     border-radius 240ms var(--m3-spring-spatial),
-    background-color 160ms ease,
-    color 160ms ease;
-  will-change: transform, border-radius;
+    background-color 180ms ease,
+    color 180ms ease;
 }
 .m3-morph-btn:hover {
   border-radius: 18px;
 }
 .m3-morph-btn:active {
-  transform: scale(0.90);
-  border-radius: 13px;
+  transform: scale(0.92);
+  border-radius: 14px;
   transition-duration: 110ms;
 }
 
@@ -215,14 +192,13 @@ a,
   border-radius: 26px;
   transition: transform 300ms var(--m3-spring-spatial-bounce),
     border-radius 260ms var(--m3-spring-spatial),
-    background-color 160ms ease;
-  will-change: transform, border-radius;
+    background-color 180ms ease;
 }
 .m3-transport-btn:hover {
   border-radius: 9999px;
 }
 .m3-transport-btn:active {
-  transform: scale(0.89);
+  transform: scale(0.91);
   border-radius: 16px;
   transition-duration: 110ms;
 }
@@ -234,7 +210,6 @@ a,
     background-color 180ms ease,
     color 180ms ease,
     transform 240ms var(--m3-spring-spatial-bounce);
-  will-change: transform, border-radius;
 }
 .m3-connected-item:first-child {
   border-top-left-radius: 9999px;
@@ -248,42 +223,37 @@ a,
   border-radius: 9999px;
 }
 .m3-connected-item:active {
-  transform: scale(0.93);
+  transform: scale(0.94);
   transition-duration: 100ms;
 }
 
-/* View & Sheet Expressive Transitions (compositor-only for 120Hz) */
+/* View & Sheet Expressive Transitions */
 @keyframes m3-view-rise {
   from {
     opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.985);
+    transform: translate3d(0, 14px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 .m3-view-enter {
-  animation: m3-view-rise 300ms var(--m3-spring-spatial) forwards;
-  will-change: transform, opacity;
-  contain: layout style;
+  animation: m3-view-rise 280ms var(--m3-spring-effects) forwards;
 }
 
 @keyframes m3-sheet-up {
   from {
-    opacity: 0.4;
-    transform: translate3d(0, 100%, 0) scale(0.97);
-    border-radius: 36px 36px 0 0;
+    opacity: 0.5;
+    transform: translate3d(0, 100%, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-    border-radius: 32px 32px 0 0;
+    transform: translate3d(0, 0, 0);
   }
 }
 .m3-sheet-enter {
   animation: m3-sheet-up 340ms var(--m3-spring-spatial) forwards;
-  will-change: transform, opacity;
 }
 
 @keyframes m3-pop-in {
