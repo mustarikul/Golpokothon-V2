@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Pause, Play, Trash2 } from 'lucide-react';
+import { usePhoneMode } from '../context/PhoneContext';
 import type { Episode } from '../data/models';
 import { isAiCaption } from '../data/models';
 import { displayTitle, storyByline } from '../data/stories';
@@ -33,6 +34,7 @@ export const LibraryView: React.FC<{
   onDelete,
   onBrowseDiscover,
 }) => {
+  const phoneMode = usePhoneMode();
   const [tab, setTab] = useState<LibraryTab>('all');
 
   const totalBytes = useMemo(
@@ -64,13 +66,13 @@ export const LibraryView: React.FC<{
   }, [library, tab, playingId, getSavedPosition, isCompleted]);
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-10 pt-6 pb-8 m3-view-enter">
-      <div className="max-w-5xl mx-auto space-y-6">
+    <div className={`flex-1 overflow-y-auto ${phoneMode ? 'px-4 pt-3 pb-6' : 'px-4 sm:px-6 lg:px-10 pt-6 pb-8'} m3-view-enter`}>
+      <div className="max-w-5xl mx-auto space-y-5">
         <header>
-          <p className="text-sm font-medium mb-1" style={{ color: 'var(--md-primary)' }}>
+          <p className="text-xs font-medium mb-1" style={{ color: 'var(--md-primary)' }}>
             Offline storage
           </p>
-          <h1 className="type-display-xl text-4xl sm:text-5xl">Your Library</h1>
+          <h1 className={`type-display-xl ${phoneMode ? 'text-3xl' : 'text-4xl sm:text-5xl'}`}>Your Library</h1>
         </header>
 
         {/* Quiet expressive summary strip */}

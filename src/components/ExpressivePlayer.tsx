@@ -3,19 +3,24 @@ import {
   ChevronDown,
   ExternalLink,
   ListMusic,
+  Moon,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   RotateCw,
   SkipBack,
   SkipForward,
   Subtitles,
+  X,
 } from 'lucide-react';
+import { usePhoneMode } from '../context/PhoneContext';
 import type { Cue } from '../data/models';
 import { displayTitle, storyByline } from '../data/stories';
 import { fmtTime } from '../data/api';
 import { haptics } from '../utils/haptics';
 import type { QueueTrack } from '../player/useAudioEngine';
+import type { SleepTimerMode } from '../hooks/useSleepTimer';
 import {
   ContainedLoadingIndicator,
   MorphArtworkFrame,
@@ -25,6 +30,20 @@ import { Transcript } from './Transcript';
 import { Thumb } from './Thumb';
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+const SLEEP_PRESETS = [5, 15, 30, 45, 60];
+
+export interface SleepTimerControl {
+  mode: SleepTimerMode;
+  remainingSec: number;
+  fadeOut: boolean;
+  active: boolean;
+  badgeLabel: string | null;
+  startMinutes: (minutes: number) => void;
+  extendMinutes: (minutes: number) => void;
+  setEndMode: (mode: 'endOfEpisode' | 'endOfQueue') => void;
+  setFadeOut: (on: boolean) => void;
+  cancel: () => void;
+}
 
 interface ExpressivePlayerProps {
   track: QueueTrack;
@@ -42,6 +61,7 @@ interface ExpressivePlayerProps {
   loadingCues: boolean;
   error: string | null;
   mode: 'local' | 'youtube' | 'idle';
+  sleepTimer: SleepTimerControl;
   onClose: () => void;
   onOpenLocation: () => void;
   onToggle: () => void;
@@ -69,6 +89,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
   loadingCues,
   error,
   mode,
+  sleepTimer,
   onClose,
   onOpenLocation,
   onToggle,
@@ -79,10 +100,12 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
   onSpeed,
   onJumpQueue,
 }) => {
+  const phoneMode = usePhoneMode();
   const [dragging, setDragging] = useState(false);
   const [dragValue, setDragValue] = useState(0);
   const [panelTab, setPanelTab] = useState<'transcript' | 'queue'>('transcript');
   const [mobileView, setMobileView] = useState<'stage' | 'transcript' | 'queue'>('stage');
+  const [showSleepSheet, setShowSleepSheet] = useState(false);
 
   const max = Math.max(1, durationMs);
   const shown = dragging ? dragValue : Math.min(positionMs, max);
@@ -90,7 +113,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
   const ytUrl = `https://www.youtube.com/watch?v=${track.id}&t=${Math.floor(positionMs / 1000)}s`;
 
   const renderQueuePanel = () => (
-    <div className="h-full overflow-y-auto px-4 sm:px-8 py-6 space-y-2.5 max-w-2xl mx-auto w-full">
+    <div className={`h-full overflow-y-auto ${phoneMode ? 'px-4 py-4' : 'px-4 sm:px-8 py-6'} space-y-2.5 max-w-2xl mx-auto w-full`}>
       <div className="flex items-center justify-between px-1 pb-2">
         <h2 className="type-title-expressive text-lg">Up next</h2>
         <span className="text-xs tabular-nums" style={{ color: 'var(--md-on-surface-variant)' }}>
@@ -107,7 +130,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
               haptics.tap();
               onJumpQueue(item.id);
             }}
-            className="w-full flex items-center gap-3.5 p-3 rounded-[22px] text-left cursor-pointer m3-spring hover:scale-[1.01]"
+            className="w-full flex items-center gap-3 p-2.5 rounded-[20px] text-left cursor-pointer m3-spring hover:scale-[1.01]"
             style={{
               backgroundColor: current
                 ? 'var(--md-primary-container)'
@@ -117,7 +140,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                 : 'var(--md-on-surface)',
             }}
           >
-            <span className="w-6 text-center text-xs font-semibold tabular-nums opacity-70 shrink-0">
+            <span className="w-5 text-center text-xs font-semibold tabular-nums opacity-70 shrink-0">
               {idx + 1}
             </span>
             <Thumb
@@ -174,7 +197,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col m3-sheet-enter"
+      className={`${phoneMode ? 'absolute' : 'fixed'} inset-0 z-50 flex flex-col m3-sheet-enter`}
       style={{
         backgroundColor: 'var(--md-surface)',
         color: 'var(--md-on-surface)',
@@ -194,7 +217,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
       />
 
       {/* Header */}
-      <header className="relative z-10 flex items-center justify-between gap-2 px-4 sm:px-6 h-16 shrink-0">
+      <header className={`relative z-10 flex items-center justify-between gap-2 ${phoneMode ? 'px-4 h-14' : 'px-4 sm:px-6 h-16'} shrink-0`}>
         <button
           type="button"
           onClick={() => {
@@ -202,7 +225,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
             onClose();
           }}
           aria-label="Close player"
-          className="w-11 h-11 flex items-center justify-center cursor-pointer m3-morph-btn"
+          className="w-10 h-10 flex items-center justify-center cursor-pointer m3-morph-btn"
           style={{
             backgroundColor: 'var(--md-surface-container-high)',
             color: 'var(--md-on-surface)',
@@ -213,7 +236,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
 
         {/* Mobile view switch */}
         <div
-          className="lg:hidden inline-flex items-center gap-0.5 p-1 rounded-full"
+          className={`${phoneMode ? 'inline-flex' : 'lg:hidden inline-flex'} items-center gap-0.5 p-1 rounded-full`}
           style={{ backgroundColor: 'var(--md-surface-container-high)' }}
         >
           {(
@@ -232,7 +255,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   haptics.tick();
                   setMobileView(t.id);
                 }}
-                className="h-8 px-3.5 rounded-full text-xs font-semibold cursor-pointer transition-colors"
+                className="h-8 px-3 rounded-full text-xs font-semibold cursor-pointer transition-colors"
                 style={{
                   backgroundColor: active ? 'var(--md-primary)' : 'transparent',
                   color: active
@@ -247,49 +270,51 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
         </div>
 
         {/* Desktop right-panel tab switch */}
-        <div
-          className="hidden lg:inline-flex items-center gap-1 p-1 rounded-full"
-          style={{ backgroundColor: 'var(--md-surface-container-high)' }}
-        >
-          <button
-            type="button"
-            data-active={panelTab === 'transcript'}
-            onClick={() => {
-              haptics.tick();
-              setPanelTab('transcript');
-            }}
-            className="m3-connected-item inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold cursor-pointer"
-            style={{
-              backgroundColor: panelTab === 'transcript' ? 'var(--md-primary)' : 'transparent',
-              color:
-                panelTab === 'transcript'
-                  ? 'var(--md-on-primary)'
-                  : 'var(--md-on-surface-variant)',
-            }}
+        {!phoneMode && (
+          <div
+            className="hidden lg:inline-flex items-center gap-1 p-1 rounded-full"
+            style={{ backgroundColor: 'var(--md-surface-container-high)' }}
           >
-            <Subtitles className="w-3.5 h-3.5" />
-            <span>Transcript</span>
-          </button>
-          <button
-            type="button"
-            data-active={panelTab === 'queue'}
-            onClick={() => {
-              haptics.tick();
-              setPanelTab('queue');
-            }}
-            className="m3-connected-item inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold cursor-pointer"
-            style={{
-              backgroundColor: panelTab === 'queue' ? 'var(--md-primary)' : 'transparent',
-              color:
-                panelTab === 'queue'
-                  ? 'var(--md-on-primary)'
-                  : 'var(--md-on-surface-variant)',
-            }}
-          >
-            <ListMusic className="w-3.5 h-3.5" />
-            <span>Queue ({queue.length})</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              data-active={panelTab === 'transcript'}
+              onClick={() => {
+                haptics.tick();
+                setPanelTab('transcript');
+              }}
+              className="m3-connected-item inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold cursor-pointer"
+              style={{
+                backgroundColor: panelTab === 'transcript' ? 'var(--md-primary)' : 'transparent',
+                color:
+                  panelTab === 'transcript'
+                    ? 'var(--md-on-primary)'
+                    : 'var(--md-on-surface-variant)',
+              }}
+            >
+              <Subtitles className="w-3.5 h-3.5" />
+              <span>Transcript</span>
+            </button>
+            <button
+              type="button"
+              data-active={panelTab === 'queue'}
+              onClick={() => {
+                haptics.tick();
+                setPanelTab('queue');
+              }}
+              className="m3-connected-item inline-flex items-center gap-2 h-9 px-4 text-xs font-semibold cursor-pointer"
+              style={{
+                backgroundColor: panelTab === 'queue' ? 'var(--md-primary)' : 'transparent',
+                color:
+                  panelTab === 'queue'
+                    ? 'var(--md-on-primary)'
+                    : 'var(--md-on-surface-variant)',
+              }}
+            >
+              <ListMusic className="w-3.5 h-3.5" />
+              <span>Queue ({queue.length})</span>
+            </button>
+          </div>
+        )}
 
         <a
           href={ytUrl}
@@ -300,7 +325,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
           }}
           aria-label="Open in YouTube"
           title="Open in YouTube"
-          className="w-11 h-11 flex items-center justify-center m3-morph-btn"
+          className="w-10 h-10 flex items-center justify-center m3-morph-btn"
           style={{
             backgroundColor: 'var(--md-surface-container-high)',
             color: 'var(--md-on-surface)',
@@ -311,16 +336,22 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
       </header>
 
       {/* Main Split Stage */}
-      <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,460px)_1fr]">
+      <div
+        className={`relative z-10 flex-1 min-h-0 grid ${
+          phoneMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-[minmax(360px,460px)_1fr]'
+        }`}
+      >
         {/* Left Stage: Artwork + Metadata + Wavy Seek + Transport */}
         <div
-          className={`flex flex-col items-center justify-between px-6 sm:px-10 py-4 lg:py-6 overflow-y-auto ${
-            mobileView !== 'stage' ? 'hidden lg:flex' : 'flex'
+          className={`flex flex-col items-center justify-between ${
+            phoneMode ? 'px-5 py-3' : 'px-6 sm:px-10 py-4 lg:py-6'
+          } overflow-y-auto ${
+            mobileView !== 'stage' ? (phoneMode ? 'hidden' : 'hidden lg:flex') : 'flex'
           }`}
         >
           {/* Morphing Expressive Artwork */}
-          <div className="w-full flex-1 flex items-center justify-center py-2">
-            <div className="w-56 h-56 sm:w-64 sm:h-64 lg:w-72 lg:h-72 relative">
+          <div className="w-full flex-1 flex items-center justify-center py-2 min-h-[180px]">
+            <div className={`${phoneMode ? 'w-52 h-52' : 'w-56 h-56 sm:w-64 sm:h-64 lg:w-72 lg:h-72'} relative`}>
               <MorphArtworkFrame
                 variant={playing ? 'cookie' : 'squircle'}
                 animate={playing}
@@ -342,7 +373,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
           </div>
 
           {/* Title + Controls */}
-          <div className="w-full max-w-md space-y-5 pt-2">
+          <div className="w-full max-w-md space-y-4 pt-2 pb-2">
             <button
               type="button"
               onClick={() => {
@@ -351,11 +382,11 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
               }}
               className="w-full text-center cursor-pointer rounded-2xl py-1 hover:opacity-80 transition-opacity"
             >
-              <h1 className="type-display-lg text-2xl sm:text-[1.75rem] leading-tight line-clamp-2">
+              <h1 className={`type-display-lg ${phoneMode ? 'text-[1.4rem]' : 'text-2xl sm:text-[1.75rem]'} leading-tight line-clamp-2`}>
                 {displayTitle(track.title)}
               </h1>
               <p
-                className="text-sm mt-1 truncate"
+                className="text-xs sm:text-sm mt-1 truncate"
                 style={{ color: 'var(--md-on-surface-variant)' }}
               >
                 {storyByline(track.title, track.playlist, track.channel)}
@@ -430,7 +461,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
             </div>
 
             {/* Expressive Spring-Morphing Transport Group */}
-            <div className="flex items-center justify-center gap-2 sm:gap-2.5">
+            <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
                 disabled={!hasPrev}
@@ -439,7 +470,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   onPrev();
                 }}
                 aria-label="Previous episode"
-                className="w-11 h-11 flex items-center justify-center m3-morph-btn cursor-pointer disabled:opacity-30"
+                className="w-11 h-11 flex items-center justify-center m3-morph-btn cursor-pointer disabled:opacity-30 shrink-0"
                 style={{
                   backgroundColor: 'var(--md-surface-container-high)',
                   color: 'var(--md-on-surface)',
@@ -455,7 +486,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   onSkip(-10_000);
                 }}
                 aria-label="Back 10 seconds"
-                className="w-14 h-14 sm:w-16 sm:h-16 flex flex-col items-center justify-center m3-transport-btn cursor-pointer"
+                className={`${phoneMode ? 'w-14 h-14' : 'w-14 h-14 sm:w-16 sm:h-16'} flex flex-col items-center justify-center m3-transport-btn cursor-pointer shrink-0`}
                 style={{
                   backgroundColor: 'var(--md-secondary-container)',
                   color: 'var(--md-on-secondary-container)',
@@ -472,9 +503,9 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   onToggle();
                 }}
                 aria-label={playing ? 'Pause' : 'Play'}
-                className="h-16 sm:h-[74px] flex items-center justify-center m3-transport-btn cursor-pointer shadow-sm"
+                className={`${phoneMode ? 'h-16' : 'h-16 sm:h-[74px]'} flex items-center justify-center m3-transport-btn cursor-pointer shadow-sm shrink-0`}
                 style={{
-                  width: playing ? 96 : 124,
+                  width: playing ? (phoneMode ? 88 : 96) : phoneMode ? 110 : 124,
                   borderRadius: playing ? 26 : 9999,
                   backgroundColor: 'var(--md-primary)',
                   color: 'var(--md-on-primary)',
@@ -494,7 +525,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   onSkip(30_000);
                 }}
                 aria-label="Forward 30 seconds"
-                className="w-14 h-14 sm:w-16 sm:h-16 flex flex-col items-center justify-center m3-transport-btn cursor-pointer"
+                className={`${phoneMode ? 'w-14 h-14' : 'w-14 h-14 sm:w-16 sm:h-16'} flex flex-col items-center justify-center m3-transport-btn cursor-pointer shrink-0`}
                 style={{
                   backgroundColor: 'var(--md-secondary-container)',
                   color: 'var(--md-on-secondary-container)',
@@ -512,7 +543,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   onNext();
                 }}
                 aria-label="Next episode"
-                className="w-11 h-11 flex items-center justify-center m3-morph-btn cursor-pointer disabled:opacity-30"
+                className="w-11 h-11 flex items-center justify-center m3-morph-btn cursor-pointer disabled:opacity-30 shrink-0"
                 style={{
                   backgroundColor: 'var(--md-surface-container-high)',
                   color: 'var(--md-on-surface)',
@@ -522,10 +553,10 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
               </button>
             </div>
 
-            {/* Connected Playback Speed Selector */}
-            <div className="flex justify-center pt-1">
+            {/* Bottom Utility Row: Speed Selector + Sleep Timer Button */}
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               <div
-                className="inline-flex items-center gap-1 p-1 rounded-full"
+                className="inline-flex items-center gap-0.5 p-1 rounded-full"
                 style={{ backgroundColor: 'var(--md-surface-container-low)' }}
                 role="group"
                 aria-label="Playback speed"
@@ -541,7 +572,7 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                         haptics.tick();
                         onSpeed(s);
                       }}
-                      className="m3-connected-item h-8 px-3 text-xs font-semibold tabular-nums cursor-pointer"
+                      className={`m3-connected-item h-8 ${phoneMode ? 'px-2.5' : 'px-3'} text-xs font-semibold tabular-nums cursor-pointer`}
                       style={{
                         backgroundColor: active
                           ? 'var(--md-primary-container)'
@@ -556,29 +587,283 @@ export const ExpressivePlayer: React.FC<ExpressivePlayerProps> = ({
                   );
                 })}
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  setShowSleepSheet(true);
+                }}
+                aria-label="Sleep timer"
+                className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full text-xs font-semibold tabular-nums cursor-pointer m3-morph-btn whitespace-nowrap"
+                style={{
+                  backgroundColor: sleepTimer.active
+                    ? 'var(--md-tertiary-container)'
+                    : 'var(--md-surface-container-high)',
+                  color: sleepTimer.active
+                    ? 'var(--md-on-tertiary-container)'
+                    : 'var(--md-on-surface)',
+                }}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                <span>{sleepTimer.badgeLabel || 'Sleep'}</span>
+              </button>
             </div>
           </div>
         </div>
 
         {/* Right Stage: Synced Transcript or Queue (desktop always visible, mobile via segmented toggle) */}
         <div
-          className={`min-h-0 flex-col lg:border-l ${
-            mobileView === 'stage' ? 'hidden lg:flex' : 'flex'
+          className={`min-h-0 flex-col ${phoneMode ? '' : 'lg:border-l'} ${
+            mobileView === 'stage' ? (phoneMode ? 'hidden' : 'hidden lg:flex') : 'flex'
           }`}
           style={{
             borderColor: 'color-mix(in srgb, var(--md-outline-variant) 45%, transparent)',
             backgroundColor: 'var(--md-surface-container-lowest)',
           }}
         >
-          {/* On desktop show chosen panelTab; on mobile show mobileView */}
-          <div className="flex-1 min-h-0 hidden lg:flex flex-col">
-            {panelTab === 'transcript' ? renderTranscriptPanel() : renderQueuePanel()}
-          </div>
-          <div className="flex-1 min-h-0 flex lg:hidden flex-col">
-            {mobileView === 'transcript' ? renderTranscriptPanel() : renderQueuePanel()}
-          </div>
+          {phoneMode ? (
+            <div className="flex-1 min-h-0 flex flex-col">
+              {mobileView === 'transcript' ? renderTranscriptPanel() : renderQueuePanel()}
+            </div>
+          ) : (
+            <>
+              <div className="flex-1 min-h-0 hidden lg:flex flex-col">
+                {panelTab === 'transcript' ? renderTranscriptPanel() : renderQueuePanel()}
+              </div>
+              <div className="flex-1 min-h-0 flex lg:hidden flex-col">
+                {mobileView === 'transcript' ? renderTranscriptPanel() : renderQueuePanel()}
+              </div>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Material 3 Expressive Sleep Timer Modal Bottom Sheet */}
+      {showSleepSheet && (
+        <div
+          className="absolute inset-0 z-30 flex items-end justify-center bg-black/45 backdrop-blur-[2px]"
+          onClick={() => setShowSleepSheet(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sleep timer options"
+        >
+          <div
+            className="w-full max-w-md rounded-t-[32px] p-5 pb-6 space-y-5 shadow-2xl m3-sheet-enter"
+            style={{
+              backgroundColor: 'var(--md-surface-container-high)',
+              color: 'var(--md-on-surface)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drag handle + header */}
+            <div className="space-y-3">
+              <div
+                aria-hidden="true"
+                className="w-10 h-1 rounded-full mx-auto opacity-35"
+                style={{ backgroundColor: 'var(--md-on-surface-variant)' }}
+              />
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="w-9 h-9 rounded-2xl inline-flex items-center justify-center"
+                    style={{
+                      backgroundColor: 'var(--md-tertiary-container)',
+                      color: 'var(--md-on-tertiary-container)',
+                    }}
+                  >
+                    <Moon className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h2 className="type-title-expressive text-lg leading-tight">Sleep timer</h2>
+                    <p
+                      className="text-xs tabular-nums"
+                      style={{ color: 'var(--md-on-surface-variant)' }}
+                    >
+                      {sleepTimer.active
+                        ? sleepTimer.mode === 'duration'
+                          ? `Pausing in ${sleepTimer.badgeLabel}`
+                          : sleepTimer.mode === 'endOfEpisode'
+                            ? 'Pausing at end of episode'
+                            : 'Pausing at end of series'
+                        : 'Pause playback automatically'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSleepSheet(false)}
+                  aria-label="Close sleep timer"
+                  className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer m3-morph-btn"
+                  style={{
+                    backgroundColor: 'var(--md-surface-container-highest)',
+                    color: 'var(--md-on-surface)',
+                  }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Duration Presets */}
+            <div className="grid grid-cols-3 gap-2">
+              {SLEEP_PRESETS.map((mins) => {
+                const isSelected =
+                  sleepTimer.mode === 'duration' &&
+                  Math.abs(sleepTimer.remainingSec - mins * 60) < 30;
+                return (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      sleepTimer.startMinutes(mins);
+                    }}
+                    className="h-12 rounded-2xl text-sm font-semibold tabular-nums cursor-pointer m3-morph-btn"
+                    style={{
+                      backgroundColor: isSelected
+                        ? 'var(--md-primary)'
+                        : 'var(--md-surface-container-low)',
+                      color: isSelected
+                        ? 'var(--md-on-primary)'
+                        : 'var(--md-on-surface)',
+                    }}
+                  >
+                    {mins} min
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  sleepTimer.setEndMode('endOfEpisode');
+                }}
+                className="h-12 rounded-2xl text-xs font-semibold cursor-pointer m3-morph-btn px-2 leading-tight"
+                style={{
+                  backgroundColor:
+                    sleepTimer.mode === 'endOfEpisode'
+                      ? 'var(--md-primary)'
+                      : 'var(--md-surface-container-low)',
+                  color:
+                    sleepTimer.mode === 'endOfEpisode'
+                      ? 'var(--md-on-primary)'
+                      : 'var(--md-on-surface)',
+                }}
+              >
+                End of episode
+              </button>
+            </div>
+
+            {/* End of Series button */}
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                sleepTimer.setEndMode('endOfQueue');
+              }}
+              className="w-full h-11 rounded-2xl text-sm font-semibold cursor-pointer m3-morph-btn"
+              style={{
+                backgroundColor:
+                  sleepTimer.mode === 'endOfQueue'
+                    ? 'var(--md-primary)'
+                    : 'var(--md-surface-container-low)',
+                color:
+                  sleepTimer.mode === 'endOfQueue'
+                    ? 'var(--md-on-primary)'
+                    : 'var(--md-on-surface)',
+              }}
+            >
+              End of series / queue
+            </button>
+
+            {/* Gentle fade-out toggle */}
+            <div
+              className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl"
+              style={{ backgroundColor: 'var(--md-surface-container-low)' }}
+            >
+              <div>
+                <div className="text-sm font-medium">Gentle fade-out</div>
+                <p
+                  className="text-xs"
+                  style={{ color: 'var(--md-on-surface-variant)' }}
+                >
+                  Softly lower volume over the last 30 seconds
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={sleepTimer.fadeOut}
+                onClick={() => {
+                  haptics.toggle(!sleepTimer.fadeOut);
+                  sleepTimer.setFadeOut(!sleepTimer.fadeOut);
+                }}
+                className="relative w-12 h-7 rounded-full p-0.5 cursor-pointer m3-spring shrink-0"
+                style={{
+                  backgroundColor: sleepTimer.fadeOut
+                    ? 'var(--md-primary)'
+                    : 'var(--md-surface-container-highest)',
+                  border: sleepTimer.fadeOut ? 'none' : '1px solid var(--md-outline)',
+                }}
+              >
+                <span
+                  className="block rounded-full m3-spring"
+                  style={{
+                    width: sleepTimer.fadeOut ? 22 : 16,
+                    height: sleepTimer.fadeOut ? 22 : 16,
+                    transform: sleepTimer.fadeOut
+                      ? 'translateX(20px)'
+                      : 'translateX(2px) translateY(2px)',
+                    backgroundColor: sleepTimer.fadeOut
+                      ? 'var(--md-on-primary)'
+                      : 'var(--md-outline)',
+                  }}
+                />
+              </button>
+            </div>
+
+            {/* Active timer actions */}
+            {sleepTimer.active && (
+              <div className="flex items-center gap-2.5 pt-1">
+                {sleepTimer.mode === 'duration' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      sleepTimer.extendMinutes(5);
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 h-11 rounded-full text-sm font-semibold cursor-pointer m3-morph-btn"
+                    style={{
+                      backgroundColor: 'var(--md-secondary-container)',
+                      color: 'var(--md-on-secondary-container)',
+                    }}
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>5 min</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    sleepTimer.cancel();
+                    setShowSleepSheet(false);
+                  }}
+                  className="flex-1 h-11 rounded-full text-sm font-semibold cursor-pointer m3-morph-btn"
+                  style={{
+                    backgroundColor: 'var(--md-error-container)',
+                    color: 'var(--md-on-error-container)',
+                  }}
+                >
+                  Turn off
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { ExternalLink } from 'lucide-react';
+import { usePhoneMode } from '../context/PhoneContext';
 import { APP_VERSION, UPDATE_REPO, type ReleaseInfo } from '../data/models';
 import { haptics } from '../utils/haptics';
 import { GolpokothonMark, MorphArtworkFrame } from './ExpressiveShapes';
@@ -28,13 +29,14 @@ export const UpdateOverlay: React.FC<{
   info: ReleaseInfo | null;
   onDismiss: () => void;
 }> = ({ info, onDismiss }) => {
+  const phoneMode = usePhoneMode();
   const lines = useMemo(() => (info ? notesToLines(info.notes) : []), [info]);
 
   if (!info) return null;
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex flex-col items-center justify-between px-6 py-10 m3-sheet-enter"
+      className={`${phoneMode ? 'absolute' : 'fixed'} inset-0 z-[60] flex flex-col items-center justify-between px-6 py-8 m3-sheet-enter`}
       style={{
         backgroundColor: 'var(--md-surface)',
         color: 'var(--md-on-surface)',

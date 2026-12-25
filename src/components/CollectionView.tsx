@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
+import { usePhoneMode } from '../context/PhoneContext';
 import type { DlState, Episode, Load, PlaylistStub, VideoStub } from '../data/models';
 import { isAiCaption } from '../data/models';
 import { bnDigits, groupStories, type SeriesStory, type StoryItem } from '../data/stories';
@@ -40,6 +41,7 @@ type StoryFilter = 'all' | 'series' | 'single' | 'saved';
 
 export const CollectionView: React.FC<{
   playlist: PlaylistStub;
+  subtitleLabel?: string;
   state: Load<VideoStub[]>;
   seriesKey: string | null;
   refreshing: boolean;
@@ -53,6 +55,7 @@ export const CollectionView: React.FC<{
   onDelete: (ep: Episode) => void;
 }> = ({
   playlist,
+  subtitleLabel,
   state,
   seriesKey,
   refreshing,
@@ -65,6 +68,7 @@ export const CollectionView: React.FC<{
   onPlay,
   onDelete,
 }) => {
+  const phoneMode = usePhoneMode();
   const [filter, setFilter] = useState<StoryFilter>('all');
 
   const allItems: StoryItem[] = useMemo(
@@ -118,8 +122,12 @@ export const CollectionView: React.FC<{
   const heroThumb = activeSeries ? activeSeries.parts[0]?.video.thumb : playlist.thumb;
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-10 pt-5 pb-10 m3-view-enter">
-      <div className="max-w-5xl mx-auto space-y-6">
+    <div
+      className={`flex-1 overflow-y-auto ${
+        phoneMode ? 'px-4 pt-3 pb-8' : 'px-4 sm:px-6 lg:px-10 pt-5 pb-10'
+      } m3-view-enter`}
+    >
+      <div className="max-w-5xl mx-auto space-y-5">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-3">
           <button
@@ -128,14 +136,16 @@ export const CollectionView: React.FC<{
               haptics.tick();
               onBack();
             }}
-            className="inline-flex items-center gap-2 h-11 pl-3 pr-4 rounded-full text-sm font-medium cursor-pointer m3-morph-btn"
+            className="inline-flex items-center gap-2 h-10 pl-3 pr-4 rounded-full text-sm font-medium cursor-pointer m3-morph-btn"
             style={{
               backgroundColor: 'var(--md-surface-container-high)',
               color: 'var(--md-on-surface)',
             }}
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>{activeSeries ? playlist.name.split(' - ')[0] : 'Back'}</span>
+            <span className="truncate max-w-[180px]">
+              {activeSeries ? playlist.name.split(' - ')[0] : 'Back'}
+            </span>
           </button>
 
           <button
@@ -146,7 +156,7 @@ export const CollectionView: React.FC<{
             }}
             disabled={refreshing}
             aria-label="Refresh collection"
-            className="w-11 h-11 flex items-center justify-center cursor-pointer m3-morph-btn disabled:opacity-50"
+            className="w-10 h-10 flex items-center justify-center cursor-pointer m3-morph-btn disabled:opacity-50"
             style={{
               backgroundColor: 'var(--md-surface-container-high)',
               color: 'var(--md-on-surface)',
@@ -156,16 +166,22 @@ export const CollectionView: React.FC<{
           </button>
         </div>
 
-        {/* Expressive Two-Column Hero Header */}
+        {/* Expressive Hero Header */}
         <section
-          className="rounded-[36px] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-[auto_1fr] gap-6 sm:gap-8 items-center"
+          className={`rounded-[30px] ${
+            phoneMode
+              ? 'p-5 flex flex-col items-center text-center gap-4'
+              : 'p-6 sm:p-8 grid grid-cols-1 md:grid-cols-[auto_1fr] gap-6 sm:gap-8 items-center'
+          }`}
           style={{
             backgroundColor: 'var(--md-surface-container-low)',
           }}
         >
           <MorphArtworkFrame
             variant={activeSeries ? 'burst' : 'squircle'}
-            className="w-40 h-40 sm:w-48 sm:h-48 mx-auto md:mx-0 shrink-0"
+            className={`${phoneMode ? 'w-32 h-32' : 'w-40 h-40 sm:w-48 sm:h-48'} mx-auto ${
+              phoneMode ? '' : 'md:mx-0'
+            } shrink-0`}
           >
             <Thumb
               src={heroThumb}
@@ -175,24 +191,28 @@ export const CollectionView: React.FC<{
             />
           </MorphArtworkFrame>
 
-          <div className="space-y-3 text-center md:text-left min-w-0">
-            <p className="text-xs sm:text-sm font-medium" style={{ color: 'var(--md-primary)' }}>
-              {activeSeries ? 'Multi-part story' : 'Collection'}
+          <div className={`space-y-2.5 min-w-0 ${phoneMode ? 'text-center' : 'text-center md:text-left'}`}>
+            <p className="text-xs font-medium" style={{ color: 'var(--md-primary)' }}>
+              {activeSeries ? 'Multi-part story' : subtitleLabel || 'Collection'}
               {downloadTargetVideos.length > 0
                 ? ` · ${downloadTargetVideos.length} episodes`
                 : ''}
               {totalMinutes > 0 ? ` · ${totalMinutes} min` : ''}
             </p>
-            <h1 className="type-display-lg text-3xl sm:text-4xl leading-tight line-clamp-3">
+            <h1 className={`type-display-lg ${phoneMode ? 'text-2xl' : 'text-3xl sm:text-4xl'} leading-tight line-clamp-3`}>
               {heading}
             </h1>
             {activeSeries && (
-              <p className="text-sm" style={{ color: 'var(--md-on-surface-variant)' }}>
+              <p className="text-xs sm:text-sm" style={{ color: 'var(--md-on-surface-variant)' }}>
                 {playlist.name}
               </p>
             )}
 
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 pt-2">
+            <div
+              className={`flex flex-wrap items-center gap-2 pt-2 ${
+                phoneMode ? 'justify-center' : 'justify-center md:justify-start'
+              }`}
+            >
               {firstVideo && (
                 <button
                   type="button"
@@ -200,7 +220,7 @@ export const CollectionView: React.FC<{
                     haptics.tap();
                     onPlay(firstVideo, playlist);
                   }}
-                  className="inline-flex items-center gap-2 h-12 px-7 m3-morph-btn text-sm font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-2 h-11 px-6 m3-morph-btn text-sm font-semibold cursor-pointer"
                   style={{
                     backgroundColor: 'var(--md-primary)',
                     color: 'var(--md-on-primary)',
@@ -217,14 +237,14 @@ export const CollectionView: React.FC<{
                     haptics.tap();
                     onDownloadAll(downloadTargetVideos, playlist);
                   }}
-                  className="inline-flex items-center gap-2 h-12 px-6 m3-morph-btn text-sm font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-2 h-11 px-5 m3-morph-btn text-sm font-semibold cursor-pointer"
                   style={{
                     backgroundColor: 'var(--md-secondary-container)',
                     color: 'var(--md-on-secondary-container)',
                   }}
                 >
                   <Download className="w-4 h-4" />
-                  <span>Download all</span>
+                  <span>Save all</span>
                 </button>
               )}
             </div>

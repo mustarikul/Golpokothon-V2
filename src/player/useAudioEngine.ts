@@ -50,7 +50,10 @@ function loadYouTubeIframeApi(): Promise<void> {
   return ytApiPromise;
 }
 
-export function useAudioEngine(onProgressBump: () => void) {
+export function useAudioEngine(
+  onProgressBump: () => void,
+  onTrackEndedRef?: React.MutableRefObject<((isLastInQueue: boolean) => boolean) | null>,
+) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytHostRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<any>(null);
@@ -61,6 +64,7 @@ export function useAudioEngine(onProgressBump: () => void) {
   const indexRef = useRef(-1);
   const modeRef = useRef<'local' | 'youtube' | 'idle'>('idle');
   const speedRef = useRef(1);
+  const volumeRef = useRef(1);
   const tickCountRef = useRef(0);
   const [queue, setQueue] = useState<QueueTrack[]>([]);
 
@@ -197,6 +201,7 @@ export function useAudioEngine(onProgressBump: () => void) {
         const a = audioRef.current;
         a.src = url;
         a.playbackRate = speedRef.current;
+        a.volume = Math.max(0, Math.min(1, volumeRef.current));
         a.onloadedmetadata = () => {
           a.currentTime = startMs / 1000;
           setUi((s) => ({
@@ -212,7 +217,12 @@ export function useAudioEngine(onProgressBump: () => void) {
         a.onwaiting = () => setUi((s) => ({ ...s, buffering: true }));
         a.onended = () => {
           markCompleted(track.id);
-          if (indexRef.current < queueRef.current.length - 1) {
+          const isLast = indexRef.current >= queueRef.current.length - 1;
+          if (onTrackEndedRef?.current?.(isLast)) {
+            setUi((s) => ({ ...s, playing: false, positionMs: s.durationMs }));
+            return;
+          }
+          if (!isLast) {
             void loadTrackRef.current(indexRef.current + 1);
           } else {
             setUi((s) => ({ ...s, playing: false, positionMs: s.durationMs }));
@@ -257,6 +267,11 @@ export function useAudioEngine(onProgressBump: () => void) {
                 onReady: (ev: any) => {
                   ytReadyRef.current = true;
                   ev.target.setPlaybackRate(speedRef.current);
+                  try {
+                    ev.target.setVolume(Math.round(volumeRef.current * 100));
+                  } catch {
+                    // ignore
+                  }
                   ev.target.playVideo();
                 },
                 onStateChange: (ev: any) => {
@@ -285,7 +300,12 @@ export function useAudioEngine(onProgressBump: () => void) {
                   } else if (ev.data === YTState.ENDED) {
                     const curTrack = queueRef.current[indexRef.current];
                     if (curTrack) markCompleted(curTrack.id);
-                    if (indexRef.current < queueRef.current.length - 1) {
+                    const isLast = indexRef.current >= queueRef.current.length - 1;
+                    if (onTrackEndedRef?.current?.(isLast)) {
+                      setUi((s) => ({ ...s, playing: false }));
+                      return;
+                    }
+                    if (!isLast) {
                       void loadTrackRef.current(indexRef.current + 1);
                     } else {
                       setUi((s) => ({ ...s, playing: false }));
@@ -351,6 +371,33 @@ export function useAudioEngine(onProgressBump: () => void) {
     }, 200);
     return () => window.clearInterval(id);
   }, [saveProgress]);
+
+  const pause = useCallback(() => {
+    if (modeRef.current === 'local' && audioRef.current) {
+      if (!audioRef.current.paused) audioRef.current.pause();
+    } else if (modeRef.current === 'youtube' && ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        ytPlayerRef.current.pauseVideo();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const setVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    volumeRef.current = clamped;
+    if (audioRef.current) {
+      audioRef.current.volume = clamped;
+    }
+    if (ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        ytPlayerRef.current.setVolume(Math.round(clamped * 100));
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const toggle = useCallback(() => {
     if (modeRef.current === 'local' && audioRef.current) {
@@ -485,6 +532,8 @@ export function useAudioEngine(onProgressBump: () => void) {
     ytHostRef,
     playQueue,
     toggle,
+    pause,
+    setVolume,
     seekTo,
     skip,
     setSpeed,

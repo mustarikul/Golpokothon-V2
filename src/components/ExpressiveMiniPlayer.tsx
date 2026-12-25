@@ -1,5 +1,6 @@
 import React from 'react';
-import { Pause, Play, SkipForward } from 'lucide-react';
+import { Moon, Pause, Play, SkipForward } from 'lucide-react';
+import { usePhoneMode } from '../context/PhoneContext';
 import { haptics } from '../utils/haptics';
 import { ContainedLoadingIndicator, WavyLinearProgress } from './ExpressiveShapes';
 import { Thumb } from './Thumb';
@@ -14,6 +15,7 @@ interface ExpressiveMiniPlayerProps {
   hasNext: boolean;
   positionMs: number;
   durationMs: number;
+  sleepLabel?: string | null;
   onToggle: () => void;
   onNext: () => void;
   onOpen: () => void;
@@ -29,10 +31,12 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
   hasNext,
   positionMs,
   durationMs,
+  sleepLabel,
   onToggle,
   onNext,
   onOpen,
 }) => {
+  const phoneMode = usePhoneMode();
   const frac = durationMs > 0 ? Math.max(0, Math.min(1, positionMs / durationMs)) : 0;
 
   return (
@@ -50,38 +54,47 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
           onOpen();
         }
       }}
-      className="mx-auto w-full max-w-4xl rounded-[28px] px-3 py-2.5 flex flex-col gap-2 cursor-pointer shadow-md m3-spring hover:shadow-lg"
+      className="mx-auto w-full max-w-4xl rounded-[26px] px-2.5 py-2 flex flex-col gap-1.5 cursor-pointer shadow-md m3-spring hover:shadow-lg"
       style={{
         backgroundColor: 'var(--md-surface-container-highest)',
         color: 'var(--md-on-surface)',
       }}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
         {buffering ? (
-          <ContainedLoadingIndicator size={46} label="Buffering" />
+          <ContainedLoadingIndicator size={44} label="Buffering" />
         ) : (
           <Thumb
             src={thumb}
             localObjectUrl={localThumbUrl}
-            className="w-[46px] h-[46px] shrink-0"
-            roundedClass="rounded-[16px]"
+            className="w-[44px] h-[44px] shrink-0"
+            roundedClass="rounded-[15px]"
           />
         )}
 
         <div className="flex-1 min-w-0">
-          <div className="type-title-expressive text-sm sm:text-base truncate leading-tight">
+          <div className="type-title-expressive text-sm truncate leading-tight">
             {title}
           </div>
           <div
-            className="text-xs truncate mt-0.5 leading-tight"
+            className="flex items-center gap-1.5 text-[11px] truncate mt-0.5 leading-tight"
             style={{ color: 'var(--md-on-surface-variant)' }}
           >
-            {subtitle}
+            <span className="truncate">{subtitle}</span>
+            {sleepLabel && (
+              <span
+                className="inline-flex items-center gap-1 shrink-0 font-semibold tabular-nums"
+                style={{ color: 'var(--md-primary)' }}
+              >
+                <Moon className="w-3 h-3" />
+                {sleepLabel}
+              </span>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {hasNext && (
+          {hasNext && !phoneMode && (
             <button
               type="button"
               onClick={(e) => {
@@ -122,7 +135,7 @@ export const ExpressiveMiniPlayer: React.FC<ExpressiveMiniPlayerProps> = ({
         </div>
       </div>
 
-      <WavyLinearProgress fraction={frac} active={playing} height={7} />
+      <WavyLinearProgress fraction={frac} active={playing} height={6} />
     </div>
   );
 };

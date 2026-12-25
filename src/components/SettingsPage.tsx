@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
+import { usePhoneMode } from '../context/PhoneContext';
 import { APP_VERSION, UPDATE_REPO, type UpdateState } from '../data/models';
 import { fmtMb } from '../data/api';
 import { haptics } from '../utils/haptics';
@@ -36,16 +37,17 @@ export const SettingsPage: React.FC<{
   onDeleteAllDownloads,
   onClearCache,
 }) => {
+  const phoneMode = usePhoneMode();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-10 pt-6 pb-10 m3-view-enter">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div className={`flex-1 overflow-y-auto ${phoneMode ? 'px-4 pt-3 pb-6' : 'px-4 sm:px-6 lg:px-10 pt-6 pb-10'} m3-view-enter`}>
+      <div className="max-w-3xl mx-auto space-y-5">
         <header>
-          <p className="text-sm font-medium mb-1" style={{ color: 'var(--md-primary)' }}>
+          <p className="text-xs font-medium mb-1" style={{ color: 'var(--md-primary)' }}>
             Preferences
           </p>
-          <h1 className="type-display-xl text-4xl sm:text-5xl">Settings</h1>
+          <h1 className={`type-display-xl ${phoneMode ? 'text-3xl' : 'text-4xl sm:text-5xl'}`}>Settings</h1>
         </header>
 
         {/* Appearance Card */}
@@ -317,7 +319,7 @@ export const SettingsPage: React.FC<{
       {/* Confirm delete dialog */}
       {confirmDelete && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]"
+          className={`${phoneMode ? 'absolute' : 'fixed'} inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px]`}
           onClick={() => setConfirmDelete(false)}
           role="dialog"
           aria-modal="true"
